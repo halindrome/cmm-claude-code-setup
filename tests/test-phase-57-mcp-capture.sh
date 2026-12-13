@@ -113,7 +113,9 @@ mkdir -p "$PROJECT"
 # --skip-context-mode is the only skip path).
 (
     cd "$PROJECT"
-    echo n | HOME="$FAKE_HOME" bash "$SETUP" --project --yes --skip-mcp-check
+    # Unset CLAUDE_CONFIG_DIR so the real global config (an enabled context-mode
+    # plugin there makes the dedupe drop the dispatch entries) is never consulted.
+    echo n | env -u CLAUDE_CONFIG_DIR HOME="$FAKE_HOME" bash "$SETUP" --project --yes --skip-mcp-check
 ) >"$SCRATCH/setup.out" 2>&1 || {
     echo "SETUP_FAILED — see $SCRATCH/setup.out" >&2
     tail -30 "$SCRATCH/setup.out" >&2

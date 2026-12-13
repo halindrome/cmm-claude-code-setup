@@ -139,5 +139,91 @@ ln -s "$CFG/rules" "$P4/.claude/rules"
 env CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --dedupe-global >/dev/null 2>&1
 _assert "symlinked .claude/rules: global rule not deleted" test -f "$CFG/rules/ctx-rules.md"
 
+# context-mode plugin enabled with its own hooks: the project's dispatch registration
+# for an event the plugin also registers runs the upstream hook twice → dropped.
+C5="$T/cfg5"; P5="$T/p5"; PLUG="$T/plug"; MKT="$T/mkt"
+mkdir -p "$C5/plugins" "$PLUG/hooks" "$MKT/.claude-plugin" "$MKT/cm/hooks" "$P5/.claude/hooks"
+echo '{"hooks": {"PreToolUse": [], "SessionStart": []}}' > "$PLUG/hooks/hooks.json"
+echo '{"hooks": {"UserPromptSubmit": []}}'               > "$MKT/cm/hooks/hooks.json"
+echo '{"plugins": [{"name": "context-mode", "source": "./cm"}]}' > "$MKT/.claude-plugin/marketplace.json"
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo "{\"cm\": {\"installLocation\": \"$MKT\"}}" > "$C5/plugins/known_marketplaces.json"
+dispatch_settings() {
+  local cmd="bash $P5/.claude/hooks/context-mode-hook-dispatch.sh"
+  cat > "$P5/.claude/settings.json" <<EOF
+{"hooks": {
+  "PreToolUse":       [{"matcher": "Read", "hooks": [{"type": "command", "command": "$cmd pretooluse"}]}],
+  "SessionStart":     [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd sessionstart"}]}],
+  "UserPromptSubmit": [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd userpromptsubmit"}]}],
+  "PreCompact":       [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd precompact"}]}]
+}}
+EOF
+}
+cd "$P5" && git init -q || exit 1
+dispatch_settings
+echo '{"enabledPlugins": {"context-mode@cm": false}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin disabled: dispatch registration kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global --dry-run >/dev/null 2>&1
+_assert "plugin enabled, dry run: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin registers PreToolUse (installPath): dispatch dropped"   _not reg PreToolUse Read context-mode-hook-dispatch.sh
+_assert "plugin registers SessionStart: dispatch dropped"               _not reg SessionStart '' context-mode-hook-dispatch.sh
+_assert "plugin registers UserPromptSubmit (marketplace source): dropped" _not reg UserPromptSubmit '' context-mode-hook-dispatch.sh
+_assert "plugin does not register PreCompact: dispatch kept"            reg PreCompact '' context-mode-hook-dispatch.sh
+# An enabled plugin with no hooks.json anywhere covers nothing.
+dispatch_settings; rm "$PLUG/hooks/hooks.json" "$MKT/cm/hooks/hooks.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin without hooks.json: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+
+# Only the context-mode plugin counts: another enabled plugin with the same hooks
+# does not make the dispatch redundant.
+dispatch_settings; echo '{"hooks": {"PreToolUse": []}}' > "$PLUG/hooks/hooks.json"
+echo "{\"plugins\": {\"other-plugin@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"other-plugin@cm": true}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "non-context-mode plugin with hooks: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+
+# A project (or local) settings override that disables the plugin wins over global.
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+for f in settings.json settings.local.json; do
+  dispatch_settings; rm -f .claude/settings.local.json
+  python3 - "$f" <<'EOF'
+import json, sys
+p = ".claude/" + sys.argv[1]
+d = json.load(open(p)) if sys.argv[1] == "settings.json" else {}
+d["enabledPlugins"] = {"context-mode@cm": False}
+json.dump(d, open(p, "w"))
+EOF
+  env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+  _assert "plugin disabled in project $f: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+done
+rm -f .claude/settings.local.json
+
+# Wrong-shape plugin metadata (valid JSON) must not abort the run.
+echo '{"plugins": ["not-a-dict"]}' > "$C5/plugins/installed_plugins.json"
+echo '{"cm": "not-a-dict"}'       > "$C5/plugins/known_marketplaces.json"
+_assert "wrong-shape installed_plugins/known_marketplaces: no abort" \
+    env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global
+
+# Full --project: merge_context_mode_hooks registers the dispatch entries, so the
+# dedupe must run after it or the plugin-covered events are re-added.
+has() { python3 -c "import json,sys; d=json.load(open('.claude/settings.json')); sys.exit(0 if any(sys.argv[2] in h.get('command','') for g in d.get('hooks',{}).get(sys.argv[1],[]) for h in g.get('hooks',[])) else 1)" "$@"; }
+echo '{"hooks": {"PreToolUse": [], "SessionStart": [], "PostToolUse": [], "UserPromptSubmit": [], "PreCompact": []}}' > "$PLUG/hooks/hooks.json"
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+P6="$T/p6"; mkdir -p "$P6" && cd "$P6" && git init -q || exit 1
+echo '{"enabledPlugins": {"context-mode@cm": false}}' > "$C5/settings.json"
+echo n | CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "control: plugin disabled, --project registers dispatch" has PreToolUse context-mode-hook-dispatch.sh
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+echo n | CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+for ev in PreToolUse SessionStart PostToolUse UserPromptSubmit PreCompact; do
+  _assert "--project with plugin enabled: no $ev dispatch" _not has "$ev" context-mode-hook-dispatch.sh
+done
+# Only the dispatch goes: the stack's own hooks on plugin-covered events stay.
+_assert "--project with plugin enabled: own PreToolUse hook kept" has PreToolUse session-gate.sh
+
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

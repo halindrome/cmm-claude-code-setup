@@ -12,6 +12,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 - **`make measure` now reports whether CMM and context-mode calls actually worked.** Section 10 classifies every call as ok, empty (a search found nothing), error, or blocked by a hook, per tool. Section 10b shows what the agent did next after a CMM call came back empty or errored: retried in the graph, or fell back to Read/Grep/Bash. `analyze-enforcement.py --help` now prints usage instead of crashing.
 
 ### Fixed
+- **context-mode's hooks no longer run twice when the context-mode plugin is enabled.**
+  - The plugin's own `hooks/hooks.json` registers SessionStart, PreToolUse, PostToolUse, UserPromptSubmit and PreCompact. `--project` registered the same upstream hooks again through `context-mode-hook-dispatch.sh`.
+  - Every session therefore got two `<context_window_protection>` SessionStart blocks, two copies of the Read tip on each Read, and a second capture of every tool result. Transcripts from the last few days show 2,412 Read calls with the tip injected twice.
+  - The dedupe step (`--project` and `--dedupe-global`) now unregisters a dispatch entry when an enabled `context-mode@…` plugin ships a `hooks.json` that registers the same event. It looks in the plugin's install path and in a directory marketplace's source. A disabled plugin, or one with no `hooks.json`, changes nothing.
+  - The plugin's PostToolUse matcher does not include WebFetch or WebSearch, so with the plugin alone their output is no longer indexed.
 - **`setup.sh --global` no longer registers two hooks it never installs.** It added `track-cmm-calls.sh` and `track-ctx-calls.sh` to the global `settings.json`, but those scripts live in `hooks/project/` and were never copied to the global hooks directory. Every CMM and context-mode call then reported a non-blocking `exit 127` hook error. The project install already registers its own copies, so the global entries are gone, and re-running `setup.sh --global` (or `--all`) removes them from an existing install.
 - **A project install no longer loads the global rules and hooks a second time.**
   - `--global` puts `ctx-rules.md`, `cmm-rules.md` and `cmm-agent-preamble.md` in the global rules dir. `--project` then copied the same files into `.claude/rules/`, and Claude Code loads both. That is about 30 KB of identical rules in every session.
