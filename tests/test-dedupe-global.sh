@@ -139,5 +139,43 @@ ln -s "$CFG/rules" "$P4/.claude/rules"
 env CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --dedupe-global >/dev/null 2>&1
 _assert "symlinked .claude/rules: global rule not deleted" test -f "$CFG/rules/ctx-rules.md"
 
+# context-mode plugin enabled with its own hooks: the project's dispatch registration
+# for an event the plugin also registers runs the upstream hook twice → dropped.
+C5="$T/cfg5"; P5="$T/p5"; PLUG="$T/plug"; MKT="$T/mkt"
+mkdir -p "$C5/plugins" "$PLUG/hooks" "$MKT/.claude-plugin" "$MKT/cm/hooks" "$P5/.claude/hooks"
+echo '{"hooks": {"PreToolUse": [], "SessionStart": []}}' > "$PLUG/hooks/hooks.json"
+echo '{"hooks": {"UserPromptSubmit": []}}'               > "$MKT/cm/hooks/hooks.json"
+echo '{"plugins": [{"name": "context-mode", "source": "./cm"}]}' > "$MKT/.claude-plugin/marketplace.json"
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo "{\"cm\": {\"installLocation\": \"$MKT\"}}" > "$C5/plugins/known_marketplaces.json"
+dispatch_settings() {
+  local cmd="bash $P5/.claude/hooks/context-mode-hook-dispatch.sh"
+  cat > "$P5/.claude/settings.json" <<EOF
+{"hooks": {
+  "PreToolUse":       [{"matcher": "Read", "hooks": [{"type": "command", "command": "$cmd pretooluse"}]}],
+  "SessionStart":     [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd sessionstart"}]}],
+  "UserPromptSubmit": [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd userpromptsubmit"}]}],
+  "PreCompact":       [{"matcher": "",     "hooks": [{"type": "command", "command": "$cmd precompact"}]}]
+}}
+EOF
+}
+cd "$P5" && git init -q || exit 1
+dispatch_settings
+echo '{"enabledPlugins": {"context-mode@cm": false}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin disabled: dispatch registration kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global --dry-run >/dev/null 2>&1
+_assert "plugin enabled, dry run: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin registers PreToolUse (installPath): dispatch dropped"   _not reg PreToolUse Read context-mode-hook-dispatch.sh
+_assert "plugin registers SessionStart: dispatch dropped"               _not reg SessionStart '' context-mode-hook-dispatch.sh
+_assert "plugin registers UserPromptSubmit (marketplace source): dropped" _not reg UserPromptSubmit '' context-mode-hook-dispatch.sh
+_assert "plugin does not register PreCompact: dispatch kept"            reg PreCompact '' context-mode-hook-dispatch.sh
+# An enabled plugin with no hooks.json anywhere covers nothing.
+dispatch_settings; rm "$PLUG/hooks/hooks.json" "$MKT/cm/hooks/hooks.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "plugin without hooks.json: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

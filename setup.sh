@@ -2029,6 +2029,8 @@ install_global() {
 #   - .claude/settings.json registrations of hooks/global/ scripts that the
 #     global settings.json registers for the same event + matcher, whose global
 #     script exists and is byte-identical to the project's .claude/hooks/ copy
+#   - context-mode-hook-dispatch.sh registrations for events that an enabled
+#     context-mode plugin's hooks/hooks.json also registers
 # Hook FILES stay: agent frontmatter runs .claude/hooks/cmm-nudge.sh directly.
 # Git-tracked files are kept — teammates may not have the global install.
 # Runs in the current directory; also reachable alone via --dedupe-global.
@@ -2112,6 +2114,51 @@ for ev, groups in (ghooks.items() if isinstance(ghooks, dict) else []):
                     and filecmp.cmp(path, local, shallow=False):
                 covered.add((ev, str(g.get("matcher", "")), base))
 
+# The context-mode plugin registers its own hooks. When it is enabled, the project's
+# context-mode-hook-dispatch.sh runs the same upstream hook a second time for every
+# event both register (doubled SessionStart routing block, doubled Read tips, double
+# capture). Only events the plugin's hooks.json actually registers count.
+def plugin_hook_events():
+    events = set()
+    enabled = gdata.get("enabledPlugins") if isinstance(gdata, dict) else None
+    if not isinstance(enabled, dict):
+        return events
+    pdir = os.path.join(config_dir, "plugins")
+    installed = load(os.path.join(pdir, "installed_plugins.json"))
+    installed = installed.get("plugins", installed) if isinstance(installed, dict) else {}
+    markets = load(os.path.join(pdir, "known_marketplaces.json"))
+    for key, on in enabled.items():
+        name, _, market = str(key).partition("@")
+        if on is not True or name != "context-mode":
+            continue
+        roots = [e.get("installPath") for e in (installed.get(key) or []) if isinstance(e, dict)]
+        m = markets.get(market) if isinstance(markets, dict) else None
+        loc = m.get("installLocation") if isinstance(m, dict) else None
+        if isinstance(loc, str):
+            mj = load(os.path.join(loc, ".claude-plugin", "marketplace.json"))
+            for p in (mj.get("plugins") or []) if isinstance(mj, dict) else []:
+                if isinstance(p, dict) and p.get("name") == name and isinstance(p.get("source"), str):
+                    roots.append(os.path.join(loc, p["source"]))
+        for r in roots:
+            if not isinstance(r, str):
+                continue
+            hj = load(os.path.join(r, "hooks", "hooks.json"))
+            hh = hj.get("hooks") if isinstance(hj, dict) else None
+            if isinstance(hh, dict):
+                events |= set(hh)
+    return events
+
+plugin_events = plugin_hook_events()
+DISPATCH = "context-mode-hook-dispatch.sh"
+
+def is_dispatch(cmd):
+    # The dispatcher takes the event as its last argument, so match any word.
+    try:
+        parts = shlex.split(cmd)
+    except ValueError:
+        parts = cmd.split()
+    return any(os.path.basename(p) == DISPATCH for p in parts)
+
 d = load(proj)
 hooks = d.get("hooks") if isinstance(d, dict) and isinstance(d.get("hooks"), dict) else {}
 removed = []
@@ -2128,7 +2175,9 @@ for ev, groups in list(hooks.items()):
         for h in inner:
             base = os.path.basename(script(str(h.get("command", "")))) if isinstance(h, dict) else ""
             if (ev, str(g.get("matcher", "")), base) in covered:
-                removed.append(f"{ev}[{g.get('matcher', '')}] {base}")
+                removed.append(f"{ev}[{g.get('matcher', '')}] {base} (already registered globally)")
+            elif ev in plugin_events and isinstance(h, dict) and is_dispatch(str(h.get("command", ""))):
+                removed.append(f"{ev} {DISPATCH} (the context-mode plugin registers it)")
             else:
                 kept.append(h)
         if kept:
@@ -2140,7 +2189,7 @@ for ev, groups in list(hooks.items()):
         del hooks[ev]
 
 for r in removed:
-    print(("  [DRY RUN] Would unregister " if dry else "  [ok] Unregistered ") + r + " (already registered globally)")
+    print(("  [DRY RUN] Would unregister " if dry else "  [ok] Unregistered ") + r)
 if removed and not dry:
     tmp = proj + ".tmp"
     with open(tmp, "w") as fh:
