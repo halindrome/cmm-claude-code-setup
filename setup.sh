@@ -2124,19 +2124,26 @@ def plugin_hook_events():
     if not isinstance(enabled, dict):
         return events
     pdir = os.path.join(config_dir, "plugins")
+    # Metadata files may be valid JSON of the wrong shape: check every level, so a
+    # bad file means "plugin not found" rather than an abort under set -e.
     installed = load(os.path.join(pdir, "installed_plugins.json"))
     installed = installed.get("plugins", installed) if isinstance(installed, dict) else {}
+    if not isinstance(installed, dict):
+        installed = {}
     markets = load(os.path.join(pdir, "known_marketplaces.json"))
     for key, on in enabled.items():
         name, _, market = str(key).partition("@")
         if on is not True or name != "context-mode":
             continue
-        roots = [e.get("installPath") for e in (installed.get(key) or []) if isinstance(e, dict)]
+        entries = installed.get(key)
+        roots = [e.get("installPath") for e in (entries if isinstance(entries, list) else [])
+                 if isinstance(e, dict)]
         m = markets.get(market) if isinstance(markets, dict) else None
         loc = m.get("installLocation") if isinstance(m, dict) else None
         if isinstance(loc, str):
             mj = load(os.path.join(loc, ".claude-plugin", "marketplace.json"))
-            for p in (mj.get("plugins") or []) if isinstance(mj, dict) else []:
+            plist = mj.get("plugins") if isinstance(mj, dict) else None
+            for p in plist if isinstance(plist, list) else []:
                 if isinstance(p, dict) and p.get("name") == name and isinstance(p.get("source"), str):
                     roots.append(os.path.join(loc, p["source"]))
         for r in roots:
@@ -2734,9 +2741,6 @@ PYEOF
     fi
   fi
 
-  # Must follow merge_settings_json, which re-adds the global-hook registrations.
-  dedupe_project_against_global
-
   # Register upstream context-mode hooks via the CLI dispatcher form.
   # Guarded by INSTALL_CONTEXT_MODE=true (flipped false by --skip-context-mode).
   # The five upstream hooks (PostToolUse/PreToolUse/PreCompact/SessionStart/
@@ -2746,6 +2750,10 @@ PYEOF
   if [ "$INSTALL_CONTEXT_MODE" = true ]; then
     merge_context_mode_hooks ".claude/settings.json"
   fi
+
+  # Must follow both settings merges: merge_settings_json re-adds the global-hook
+  # registrations and merge_context_mode_hooks re-adds the dispatch entries.
+  dedupe_project_against_global
 
   write_version_stamp ".claude"
 

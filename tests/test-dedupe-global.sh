@@ -177,5 +177,26 @@ dispatch_settings; rm "$PLUG/hooks/hooks.json" "$MKT/cm/hooks/hooks.json"
 env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
 _assert "plugin without hooks.json: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
 
+# Wrong-shape plugin metadata (valid JSON) must not abort the run.
+echo '{"plugins": ["not-a-dict"]}' > "$C5/plugins/installed_plugins.json"
+echo '{"cm": "not-a-dict"}'       > "$C5/plugins/known_marketplaces.json"
+_assert "wrong-shape installed_plugins/known_marketplaces: no abort" \
+    env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global
+
+# Full --project: merge_context_mode_hooks registers the dispatch entries, so the
+# dedupe must run after it or the plugin-covered events are re-added.
+has() { python3 -c "import json,sys; d=json.load(open('.claude/settings.json')); sys.exit(0 if any(sys.argv[2] in h.get('command','') for g in d.get('hooks',{}).get(sys.argv[1],[]) for h in g.get('hooks',[])) else 1)" "$@"; }
+echo '{"hooks": {"PreToolUse": [], "SessionStart": [], "PostToolUse": [], "UserPromptSubmit": [], "PreCompact": []}}' > "$PLUG/hooks/hooks.json"
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+P6="$T/p6"; mkdir -p "$P6" && cd "$P6" && git init -q || exit 1
+echo '{"enabledPlugins": {"context-mode@cm": false}}' > "$C5/settings.json"
+echo n | CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "control: plugin disabled, --project registers dispatch" has PreToolUse context-mode-hook-dispatch.sh
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+echo n | CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+for ev in PreToolUse SessionStart PostToolUse UserPromptSubmit PreCompact; do
+  _assert "--project with plugin enabled: no $ev dispatch" _not has "$ev" context-mode-hook-dispatch.sh
+done
+
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
