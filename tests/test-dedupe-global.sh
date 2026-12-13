@@ -177,6 +177,31 @@ dispatch_settings; rm "$PLUG/hooks/hooks.json" "$MKT/cm/hooks/hooks.json"
 env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
 _assert "plugin without hooks.json: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
 
+# Only the context-mode plugin counts: another enabled plugin with the same hooks
+# does not make the dispatch redundant.
+dispatch_settings; echo '{"hooks": {"PreToolUse": []}}' > "$PLUG/hooks/hooks.json"
+echo "{\"plugins\": {\"other-plugin@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"other-plugin@cm": true}}' > "$C5/settings.json"
+env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "non-context-mode plugin with hooks: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+
+# A project (or local) settings override that disables the plugin wins over global.
+echo "{\"plugins\": {\"context-mode@cm\": [{\"installPath\": \"$PLUG\"}]}}" > "$C5/plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"context-mode@cm": true}}' > "$C5/settings.json"
+for f in settings.json settings.local.json; do
+  dispatch_settings; rm -f .claude/settings.local.json
+  python3 - "$f" <<'EOF'
+import json, sys
+p = ".claude/" + sys.argv[1]
+d = json.load(open(p)) if sys.argv[1] == "settings.json" else {}
+d["enabledPlugins"] = {"context-mode@cm": False}
+json.dump(d, open(p, "w"))
+EOF
+  env CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+  _assert "plugin disabled in project $f: dispatch kept" reg PreToolUse Read context-mode-hook-dispatch.sh
+done
+rm -f .claude/settings.local.json
+
 # Wrong-shape plugin metadata (valid JSON) must not abort the run.
 echo '{"plugins": ["not-a-dict"]}' > "$C5/plugins/installed_plugins.json"
 echo '{"cm": "not-a-dict"}'       > "$C5/plugins/known_marketplaces.json"

@@ -2120,9 +2120,13 @@ for ev, groups in (ghooks.items() if isinstance(ghooks, dict) else []):
 # capture). Only events the plugin's hooks.json actually registers count.
 def plugin_hook_events():
     events = set()
-    enabled = gdata.get("enabledPlugins") if isinstance(gdata, dict) else None
-    if not isinstance(enabled, dict):
-        return events
+    # Project settings.json, then settings.local.json, override the global value
+    # per plugin key: a project that disables the plugin must keep its dispatch.
+    enabled = {}
+    for src in (gdata, load(proj), load(os.path.join(".claude", "settings.local.json"))):
+        ep = src.get("enabledPlugins") if isinstance(src, dict) else None
+        if isinstance(ep, dict):
+            enabled.update(ep)
     pdir = os.path.join(config_dir, "plugins")
     # Metadata files may be valid JSON of the wrong shape: check every level, so a
     # bad file means "plugin not found" rather than an abort under set -e.
