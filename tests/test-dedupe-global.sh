@@ -222,6 +222,8 @@ echo n | CLAUDE_CONFIG_DIR="$C5" bash "$SETUP" --project --yes --skip-mcp-check 
 for ev in PreToolUse SessionStart PostToolUse UserPromptSubmit PreCompact; do
   _assert "--project with plugin enabled: no $ev dispatch" _not has "$ev" context-mode-hook-dispatch.sh
 done
+# Only the dispatch goes: the stack's own hooks on plugin-covered events stay.
+_assert "--project with plugin enabled: own PreToolUse hook kept" has PreToolUse session-gate.sh
 
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
