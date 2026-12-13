@@ -108,5 +108,36 @@ echo n | CLAUDE_CONFIG_DIR="$T/empty-cfg" bash "$SETUP" --project --yes --skip-m
 _assert "control: without global, --project registers the Read nudge" reg PreToolUse Read cmm-nudge.sh
 _assert "control: without global, --project copies the rules"         test -f .claude/rules/ctx-rules.md
 
+# Run from $HOME with the stock ~/.claude layout: .claude IS the global config dir.
+# The dedupe must not compare the global install with itself and delete it.
+H2="$T/home2"; mkdir -p "$H2/.claude/rules" "$H2/.claude/hooks" && cd "$H2" || exit 1
+cp "$REPO_ROOT/rules/ctx-rules.md" "$H2/.claude/rules/"
+cp "$REPO_ROOT/hooks/global/cmm-nudge.sh" "$H2/.claude/hooks/"
+cat > "$H2/.claude/settings.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "bash \"${CLAUDE_CONFIG_DIR}/hooks/cmm-nudge.sh\""}]}]}}
+EOF
+env -u CLAUDE_CONFIG_DIR HOME="$H2" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "\$HOME/.claude == global: global rule not deleted"         test -f .claude/rules/ctx-rules.md
+_assert "\$HOME/.claude == global: global registration not removed" reg PreToolUse Read cmm-nudge.sh
+
+# A malformed global settings.json (hooks not an object) must not abort the run.
+# Needs an UNTRACKED project settings.json ($P's is tracked by now and returns early).
+cd "$P3" || exit 1
+echo '{"hooks": ["not", "an", "object"]}' > "$CFG/settings.json"
+_assert "malformed global settings.json does not abort --dedupe-global" \
+    env CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --dedupe-global
+# A list-valued matcher in the project settings is unhashable in the covered lookup.
+echo '{"hooks": {}}' > "$CFG/settings.json"
+echo '{"hooks": {"PreToolUse": [{"matcher": ["Read"], "hooks": [{"type": "command", "command": "x"}]}]}}' > "$P3/.claude/settings.json"
+_assert "non-string matcher does not abort --dedupe-global" \
+    env CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --dedupe-global
+
+# .claude/rules symlinked into the global rules dir: rm would delete the global copy.
+P4="$T/p4"; mkdir -p "$P4/.claude" && cd "$P4" || exit 1
+cp "$REPO_ROOT/rules/ctx-rules.md" "$CFG/rules/ctx-rules.md"
+ln -s "$CFG/rules" "$P4/.claude/rules"
+env CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --dedupe-global >/dev/null 2>&1
+_assert "symlinked .claude/rules: global rule not deleted" test -f "$CFG/rules/ctx-rules.md"
+
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -2037,10 +2037,21 @@ dedupe_project_against_global() {
   config_dir="$(detect_config_dir)"
   _dedupe_tracked() { git ls-files --error-unmatch -- "$1" >/dev/null 2>&1; }
 
+  # Run from $HOME with the stock ~/.claude layout, .claude IS the global config
+  # dir: every file would compare identical to itself and the global install
+  # would be deleted. Nothing to dedupe against in that case.
+  if [ -d ".claude" ] && [ -d "$config_dir" ] && \
+     [ "$(cd .claude && pwd -P)" = "$(cd "$config_dir" && pwd -P)" ]; then
+    echo "  [info] .claude is the global config dir ($config_dir) — nothing to dedupe"
+    return 0
+  fi
+
   shopt -s nullglob
   for f in "$SCRIPT_DIR/rules/"*.md; do
     name=".claude/rules/$(basename "$f")"
     [ -f "$name" ] && cmp -s "$name" "${config_dir}/rules/$(basename "$f")" || continue
+    # A symlinked rules dir or file would make rm delete the global copy.
+    [ "$name" -ef "${config_dir}/rules/$(basename "$f")" ] && continue
     if _dedupe_tracked "$name"; then
       echo "  [info] $name duplicates the global rule but is tracked in git — kept"
     elif [ "$DRY_RUN" = true ]; then
@@ -2079,9 +2090,16 @@ def load(p):
         return {}
 
 covered = set()
-for ev, groups in (load(glob_file).get("hooks") or {}).items():
+# A malformed global settings.json must not abort --project mid-install: skip
+# any level that is not the expected shape.
+gdata = load(glob_file)
+ghooks = gdata.get("hooks") if isinstance(gdata, dict) else None
+for ev, groups in (ghooks.items() if isinstance(ghooks, dict) else []):
     for g in groups if isinstance(groups, list) else []:
-        for h in (g.get("hooks") or []) if isinstance(g, dict) else []:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        for h in inner if isinstance(inner, list) else []:
+            if not isinstance(h, dict):
+                continue
             # Claude Code expands ${CLAUDE_CONFIG_DIR} to the config dir at runtime,
             # whether or not it is exported in the shell running setup.sh.
             raw = script(str(h.get("command", "")))
@@ -2092,10 +2110,10 @@ for ev, groups in (load(glob_file).get("hooks") or {}).items():
             # Same content only: a hand-edited project copy is not a duplicate.
             if base in ours and os.path.isfile(path) and os.path.isfile(local) \
                     and filecmp.cmp(path, local, shallow=False):
-                covered.add((ev, g.get("matcher", ""), base))
+                covered.add((ev, str(g.get("matcher", "")), base))
 
 d = load(proj)
-hooks = d.get("hooks") if isinstance(d.get("hooks"), dict) else {}
+hooks = d.get("hooks") if isinstance(d, dict) and isinstance(d.get("hooks"), dict) else {}
 removed = []
 for ev, groups in list(hooks.items()):
     if not isinstance(groups, list):
@@ -2109,7 +2127,7 @@ for ev, groups in list(hooks.items()):
         kept = []
         for h in inner:
             base = os.path.basename(script(str(h.get("command", "")))) if isinstance(h, dict) else ""
-            if (ev, g.get("matcher", ""), base) in covered:
+            if (ev, str(g.get("matcher", "")), base) in covered:
                 removed.append(f"{ev}[{g.get('matcher', '')}] {base}")
             else:
                 kept.append(h)
