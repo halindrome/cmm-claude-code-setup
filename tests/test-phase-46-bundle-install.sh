@@ -32,6 +32,10 @@ trap 'rm -rf "$SCRATCH"' EXIT
 
 cd "$SCRATCH"
 
+# Hermetic config dir: real global registrations of cmm-grep-nudge.sh would make
+# setup.sh --project (correctly) skip the duplicate project registration.
+export CLAUDE_CONFIG_DIR="$SCRATCH/.cfg"
+
 # Minimal git repo so setup.sh --project has a project root to anchor to.
 git init -q
 git commit --allow-empty -q -m "init"

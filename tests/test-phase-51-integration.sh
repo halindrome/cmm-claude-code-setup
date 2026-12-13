@@ -110,6 +110,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 SETUP="$REPO_ROOT/setup.sh"
 
+# Hermetic config dir for the setup.sh runs only (cases 1-2 use the real context-mode
+# DB). Real global hook registrations would make --project skip duplicate ones.
+SETUP_CFG="$(mktemp -d -t ph51-cfg-XXXXXX)"
+
 PASS=0
 FAIL=0
 SKIP=0
@@ -318,7 +322,7 @@ _CLEANUP_DIRS+=("$C3_SCRATCH")
 (
     cd "$C3_SCRATCH" && git init -q && git commit --allow-empty -q -m init
 )
-( cd "$C3_SCRATCH" && echo n | bash "$SETUP" --project --yes --skip-mcp-check ) \
+( cd "$C3_SCRATCH" && echo n | CLAUDE_CONFIG_DIR="$SETUP_CFG" bash "$SETUP" --project --yes --skip-mcp-check ) \
     >"$C3_SCRATCH/setup.out" 2>&1 || true
 
 C3_SETTINGS="$C3_SCRATCH/.claude/settings.json"
@@ -520,7 +524,7 @@ J
 # pre-populated .mcp.json and sees context-mode configured; setup.sh
 # should therefore call merge_context_mode_hooks.
 (
-    cd "$C4_SCRATCH" && echo n | bash "$SETUP" --project --yes
+    cd "$C4_SCRATCH" && echo n | CLAUDE_CONFIG_DIR="$SETUP_CFG" bash "$SETUP" --project --yes
 ) >"$C4_SCRATCH/setup.out" 2>&1 || true
 
 C4_SETTINGS="$C4_SCRATCH/.claude/settings.json"

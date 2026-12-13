@@ -54,6 +54,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 SETUP="$REPO_ROOT/setup.sh"
 
+# Hermetic config dir: real global registrations of the global hooks would make
+# setup.sh --project (correctly) skip their duplicate project registrations.
+CLAUDE_CONFIG_DIR="$(mktemp -d -t cmm-phase51-cfg-XXXXXX)"
+export CLAUDE_CONFIG_DIR
+
 PASS=0
 FAIL=0
 FAILED_CASES=()

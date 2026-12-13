@@ -14,8 +14,11 @@ set -euo pipefail
 # Flags:
 #   --global          Install global hooks and rules to ~/.claude/ and merge into ~/.claude/settings.json
 #   --project         Install project hooks to .claude/hooks/, rules to .claude/rules/,
-#                     create .mcp.json, and merge into .claude/settings.json
-#   --all             Install both global and project hooks
+#                     create .mcp.json, and merge into .claude/settings.json. Rules and
+#                     hook registrations the global install already provides unchanged
+#                     are not duplicated into the project (see --dedupe-global).
+#   --dedupe-global   Only remove project copies that duplicate the global install, then exit
+#   --all            Install both global and project hooks
 #   --force           Overwrite existing files without prompting (default: detect drift and prompt)
 #   --dry-run         Show what would be done without making changes
 #   --skip-mcp-check  Bypass all MCP availability checks (CMM binary, registration,
@@ -47,6 +50,7 @@ WITH_METRICS=false   # opt-in: install scripts/analyze-gate-blocks.py into <scop
 # Uninstall mode (--uninstall): remove this stack from the requested scope instead
 # of installing. Requires an explicit --project and/or --global scope.
 UNINSTALL=false
+DEDUPE_ONLY=false
 # --purge-mcp (uninstall only): also remove codebase-memory-mcp / context-mode
 # entries from .mcp.json. Off by default — MCP server registrations are external
 # tools the user may want to keep after removing the enforcement layer.
@@ -1604,14 +1608,6 @@ merge_settings_json() {
       {
         "matcher": "Write|Edit",
         "hooks": [{"type": "command", "command": "bash \"${CLAUDE_CONFIG_DIR}/hooks/reindex-after-edit.sh\""}]
-      },
-      {
-        "matcher": "mcp__codebase-memory-mcp__*",
-        "hooks": [{"type": "command", "command": "bash \"${CLAUDE_CONFIG_DIR}/hooks/track-cmm-calls.sh\""}]
-      },
-      {
-        "matcher": "mcp__plugin_context-mode_context-mode__*|mcp__context-mode__*",
-        "hooks": [{"type": "command", "command": "bash \"${CLAUDE_CONFIG_DIR}/hooks/track-ctx-calls.sh\""}]
       }
     ],
     "UserPromptSubmit": [
@@ -1648,6 +1644,25 @@ except (FileNotFoundError, json.JSONDecodeError):
 new_data = json.loads(new_json_str)
 if "hooks" not in existing:
     existing["hooks"] = {}
+# Global entries earlier releases registered for scripts that are never
+# installed globally (track-*-calls.sh live in hooks/project/). Each fired
+# exit 127 on every CMM / context-mode call; drop them so a re-run heals.
+# Prune the hook, not its matcher group: a user may have added their own hook
+# to the same group, and it must survive (same rule as purge_deprecated_hooks).
+RETIRED = {"bash \"${CLAUDE_CONFIG_DIR}/hooks/track-cmm-calls.sh\"",
+           "bash \"${CLAUDE_CONFIG_DIR}/hooks/track-ctx-calls.sh\""}
+for hook_type in list(existing["hooks"]):
+    kept_groups = []
+    for g in existing["hooks"][hook_type]:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        if not isinstance(inner, list):
+            kept_groups.append(g)
+            continue
+        kept = [h for h in inner if h.get("command") not in RETIRED]
+        if kept:
+            g["hooks"] = kept
+            kept_groups.append(g)
+    existing["hooks"][hook_type] = kept_groups
 for hook_type, entries in new_data.get("hooks", {}).items():
     if hook_type not in existing["hooks"]:
         existing["hooks"][hook_type] = []
@@ -2019,6 +2034,133 @@ install_global() {
 # install_project
 # ---------------------------------------------------------------------------
 
+# dedupe_project_against_global — drop project-scope copies of what the global
+# install already loads in every session:
+#   - .claude/rules/<our rule>.md byte-identical to the global copy
+#   - .claude/settings.json registrations of hooks/global/ scripts that the
+#     global settings.json registers for the same event + matcher, whose global
+#     script exists and is byte-identical to the project's .claude/hooks/ copy
+# Hook FILES stay: agent frontmatter runs .claude/hooks/cmm-nudge.sh directly.
+# Git-tracked files are kept — teammates may not have the global install.
+# Runs in the current directory; also reachable alone via --dedupe-global.
+dedupe_project_against_global() {
+  local config_dir name f
+  config_dir="$(detect_config_dir)"
+  _dedupe_tracked() { git ls-files --error-unmatch -- "$1" >/dev/null 2>&1; }
+
+  # Run from $HOME with the stock ~/.claude layout, .claude IS the global config
+  # dir: every file would compare identical to itself and the global install
+  # would be deleted. Nothing to dedupe against in that case.
+  if [ -d ".claude" ] && [ -d "$config_dir" ] && \
+     [ "$(cd .claude && pwd -P)" = "$(cd "$config_dir" && pwd -P)" ]; then
+    echo "  [info] .claude is the global config dir ($config_dir) — nothing to dedupe"
+    return 0
+  fi
+
+  shopt -s nullglob
+  for f in "$SCRIPT_DIR/rules/"*.md; do
+    name=".claude/rules/$(basename "$f")"
+    [ -f "$name" ] && cmp -s "$name" "${config_dir}/rules/$(basename "$f")" || continue
+    # A symlinked rules dir or file would make rm delete the global copy.
+    [ "$name" -ef "${config_dir}/rules/$(basename "$f")" ] && continue
+    if _dedupe_tracked "$name"; then
+      echo "  [info] $name duplicates the global rule but is tracked in git — kept"
+    elif [ "$DRY_RUN" = true ]; then
+      echo "  [DRY RUN] Would remove $name (identical to global rule)"
+    else
+      rm -f "$name" && echo "  [ok] Removed $name (identical copy already loaded from global rules)"
+    fi
+  done
+  shopt -u nullglob
+
+  [ -f ".claude/settings.json" ] && [ -f "${config_dir}/settings.json" ] || return 0
+  if _dedupe_tracked ".claude/settings.json"; then
+    echo "  [info] .claude/settings.json is tracked in git — global-hook registrations kept"
+    return 0
+  fi
+  local global_scripts
+  global_scripts="$(cd "$SCRIPT_DIR/hooks/global" && ls -- *.sh 2>/dev/null | tr '\n' ' ')"
+  # shellcheck disable=SC2086  # word-split the script list into argv on purpose
+  python3 - ".claude/settings.json" "${config_dir}/settings.json" "$DRY_RUN" "$config_dir" $global_scripts <<'PYEOF'
+import filecmp, json, os, shlex, sys
+proj, glob_file, dry, config_dir = sys.argv[1], sys.argv[2], sys.argv[3] == "true", sys.argv[4]
+ours = set(sys.argv[5:])
+
+def script(cmd):
+    try:
+        parts = shlex.split(cmd)
+    except ValueError:
+        parts = cmd.split()
+    return parts[-1] if parts else ""
+
+def load(p):
+    try:
+        with open(p) as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+covered = set()
+# A malformed global settings.json must not abort --project mid-install: skip
+# any level that is not the expected shape.
+gdata = load(glob_file)
+ghooks = gdata.get("hooks") if isinstance(gdata, dict) else None
+for ev, groups in (ghooks.items() if isinstance(ghooks, dict) else []):
+    for g in groups if isinstance(groups, list) else []:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        for h in inner if isinstance(inner, list) else []:
+            if not isinstance(h, dict):
+                continue
+            # Claude Code expands ${CLAUDE_CONFIG_DIR} to the config dir at runtime,
+            # whether or not it is exported in the shell running setup.sh.
+            raw = script(str(h.get("command", "")))
+            raw = raw.replace("${CLAUDE_CONFIG_DIR}", config_dir).replace("$CLAUDE_CONFIG_DIR", config_dir)
+            path = os.path.expanduser(os.path.expandvars(raw))
+            base = os.path.basename(path)
+            local = os.path.join(".claude", "hooks", base)
+            # Same content only: a hand-edited project copy is not a duplicate.
+            if base in ours and os.path.isfile(path) and os.path.isfile(local) \
+                    and filecmp.cmp(path, local, shallow=False):
+                covered.add((ev, str(g.get("matcher", "")), base))
+
+d = load(proj)
+hooks = d.get("hooks") if isinstance(d, dict) and isinstance(d.get("hooks"), dict) else {}
+removed = []
+for ev, groups in list(hooks.items()):
+    if not isinstance(groups, list):
+        continue
+    kept_groups = []
+    for g in groups:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        if not isinstance(inner, list):
+            kept_groups.append(g)
+            continue
+        kept = []
+        for h in inner:
+            base = os.path.basename(script(str(h.get("command", "")))) if isinstance(h, dict) else ""
+            if (ev, str(g.get("matcher", "")), base) in covered:
+                removed.append(f"{ev}[{g.get('matcher', '')}] {base}")
+            else:
+                kept.append(h)
+        if kept:
+            g["hooks"] = kept
+            kept_groups.append(g)
+    if kept_groups:
+        hooks[ev] = kept_groups
+    else:
+        del hooks[ev]
+
+for r in removed:
+    print(("  [DRY RUN] Would unregister " if dry else "  [ok] Unregistered ") + r + " (already registered globally)")
+if removed and not dry:
+    tmp = proj + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(d, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, proj)
+PYEOF
+}
+
 install_project() {
   echo "[PROJECT INSTALL]"
 
@@ -2321,12 +2463,23 @@ PASSTHROUGH
   # cmm-rules.md (CMM tool guidance) and ctx-rules.md (Context Mode retrieval
   # protocol). Reference/example files (project-settings-example.json,
   # allowed-tools.txt, mcp-example.json) are skipped below.
+  # A rule the global install already ships unchanged is NOT copied: Claude Code
+  # loads both rules/ dirs, so a project copy only repeats ~30KB every session.
+  # dedupe_project_against_global (end of install_project) removes old copies.
+  local _global_rules
+  _global_rules="$(detect_config_dir)/rules"
   shopt -s nullglob
   for file in "$SCRIPT_DIR/rules/"*; do
     # Skip reference/example files that are not runtime rule files
     case "$(basename "$file")" in
       project-settings-example.json|allowed-tools.txt|mcp-example.json) continue ;;
     esac
+    # An EXISTING project copy still goes through copy_file (drift prompt, --force)
+    # so a stale one is refreshed; once identical, the dedupe below removes it.
+    if [ ! -e ".claude/rules/$(basename "$file")" ] && cmp -s "$file" "${_global_rules}/$(basename "$file")"; then
+      echo "  [ok] $(basename "$file") already loaded from global rules — not copied"
+      continue
+    fi
     copy_file "$file" ".claude/rules/$(basename "$file")"
   done
   shopt -u nullglob
@@ -2542,6 +2695,9 @@ PYEOF
       done
     fi
   fi
+
+  # Must follow merge_settings_json, which re-adds the global-hook registrations.
+  dedupe_project_against_global
 
   # Register upstream context-mode hooks via the CLI dispatcher form.
   # Guarded by INSTALL_CONTEXT_MODE=true (flipped false by --skip-context-mode).
@@ -3326,6 +3482,7 @@ parse_args() {
       --reconfigure-statusline) RECONFIGURE_STATUSLINE=true ;;
       --yes|-y)          YES_FLAG=true ;;
       --verify)          VERIFY=true ;;
+      --dedupe-global)   DEDUPE_ONLY=true ;;
       --help|-h)
         cat <<'HELP'
 setup.sh — Installer for codebase-memory-mcp + Context Mode Claude Code hooks
@@ -3344,7 +3501,9 @@ Flags:
                     allowlist applies to every project and you never need to allowlist per-project.
   --project         Install project hooks to .claude/hooks/, rules to .claude/rules/,
                     create .mcp.json, and merge into .claude/settings.json. The project allowlist
-                    is skipped when the global allowlist already covers every required tool.
+                    is skipped when the global allowlist already covers every required tool;
+                    rules and hook registrations the global install already provides unchanged
+                    are not duplicated (run --global first so the global copies are current).
   --all             Install both global and project hooks
   --force           Overwrite existing files without prompting (default: detect drift and prompt)
   --dry-run         Show what would be done without making changes
@@ -3380,6 +3539,10 @@ Flags:
                     anonymized version safe to attach to a problem report.
   --yes, -y         Non-interactive mode: accept all defaults without prompting
   --verify          After installing hooks, verify file integrity against CHECKSUMS.sha256
+  --dedupe-global   Only remove project copies that duplicate the global install (rule
+                    files identical to the global ones; settings.json registrations of
+                    hooks the global settings already register), then exit. Runs in the
+                    current project; honors --dry-run. --project does this on every run.
   --help, -h        Show this help message
 
 MCP pre-flight checks (run automatically unless --skip-mcp-check):
@@ -3412,6 +3575,8 @@ HELP
     esac
     shift
   done
+
+  [ "$DEDUPE_ONLY" = true ] && return 0
 
   if [ "$UNINSTALL" = true ]; then
     # Uninstall requires an explicit scope — never guess, since removal is
@@ -3466,6 +3631,12 @@ install_metrics_tool() {
 
 main() {
   parse_args "$@"
+
+  if [ "$DEDUPE_ONLY" = true ]; then
+    echo "[DEDUPE AGAINST GLOBAL] $(pwd -P)"
+    dedupe_project_against_global
+    return 0
+  fi
 
   # Uninstall short-circuits the install pipeline entirely.
   if [ "$UNINSTALL" = true ]; then
