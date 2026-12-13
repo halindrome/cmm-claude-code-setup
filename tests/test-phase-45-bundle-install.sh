@@ -33,6 +33,10 @@ trap 'rm -rf "$SCRATCH"' EXIT
 
 cd "$SCRATCH"
 
+# Hermetic config dir: with the real global rules visible, setup.sh --project
+# (correctly) skips the project copy of ctx-rules.md and this test would fail.
+export CLAUDE_CONFIG_DIR="$SCRATCH/.cfg"
+
 # Minimal git repo so setup.sh --project has a project root to anchor to.
 git init -q
 git commit --allow-empty -q -m "init"

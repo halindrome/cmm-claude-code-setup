@@ -143,20 +143,18 @@ _grep_assert "cmm-rules does not tell agents to trust Perl trace_path as on Go" 
 # `bash setup.sh --project` has been run. Asserting there would report a defect in the
 # rules where the only fact is "not installed yet" — so skip, visibly, naming the
 # prerequisite. A skip is counted separately and never as a pass.
-echo ""
-if [ ! -d ".claude/rules" ]; then
-  echo "--- (f)+(g) installed-rule propagation ---"
-  _skip "propagation checks: .claude/rules/ absent — run 'bash setup.sh --project' first"
-else
-  echo "--- (f) installed .claude/rules/ctx-rules.md matches source ---"
-  _diff_assert "diff rules/ctx-rules.md .claude/rules/ctx-rules.md exits 0" \
-    "rules/ctx-rules.md" ".claude/rules/ctx-rules.md"
-
+# A project copy is also absent, by design, when the global install already ships
+# the identical rule (setup.sh does not duplicate it) — same skip, per file.
+for _rule in ctx-rules.md cmm-rules.md; do
   echo ""
-  echo "--- (g) installed .claude/rules/cmm-rules.md matches source ---"
-  _diff_assert "diff rules/cmm-rules.md .claude/rules/cmm-rules.md exits 0" \
-    "rules/cmm-rules.md" ".claude/rules/cmm-rules.md"
-fi
+  echo "--- installed .claude/rules/${_rule} matches source ---"
+  if [ ! -f ".claude/rules/${_rule}" ]; then
+    _skip "propagation check: .claude/rules/${_rule} absent — not installed yet, or loaded from global rules"
+  else
+    _diff_assert "diff rules/${_rule} .claude/rules/${_rule} exits 0" \
+      "rules/${_rule}" ".claude/rules/${_rule}"
+  fi
+done
 
 # skills/cmm-rules/SKILL.md is a deliberately CONDENSED variant of rules/cmm-rules.md,
 # so a diff guard would be the wrong instrument. But setup.sh installs it verbatim to
