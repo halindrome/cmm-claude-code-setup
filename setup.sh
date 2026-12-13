@@ -2445,7 +2445,9 @@ PASSTHROUGH
     case "$(basename "$file")" in
       project-settings-example.json|allowed-tools.txt|mcp-example.json) continue ;;
     esac
-    if cmp -s "$file" "${_global_rules}/$(basename "$file")"; then
+    # An EXISTING project copy still goes through copy_file (drift prompt, --force)
+    # so a stale one is refreshed; once identical, the dedupe below removes it.
+    if [ ! -e ".claude/rules/$(basename "$file")" ] && cmp -s "$file" "${_global_rules}/$(basename "$file")"; then
       echo "  [ok] $(basename "$file") already loaded from global rules — not copied"
       continue
     fi

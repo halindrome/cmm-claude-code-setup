@@ -47,6 +47,9 @@ cat > .claude/settings.json <<EOF
     {"matcher": "Grep", "hooks": [{"type": "command", "command": "bash $P/.claude/hooks/cmm-grep-nudge.sh"}]},
     {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash $P/.claude/hooks/session-gate.sh"}]}
   ],
+  "PostToolUse": [
+    {"matcher": "Read", "hooks": [{"type": "command", "command": "bash $P/.claude/hooks/cmm-nudge.sh"}]}
+  ],
   "UserPromptSubmit": [
     {"matcher": "*", "hooks": [{"type": "command", "command": "bash $P/.claude/hooks/user-prompt-submit-skill-nudge.sh"}]}
   ]}}
@@ -66,12 +69,23 @@ _assert "Grep cmm-grep-nudge kept (global script missing)"  reg PreToolUse Grep 
 _assert "skill-nudge kept (project copy hand-edited)"       reg UserPromptSubmit '*' user-prompt-submit-skill-nudge.sh
 _assert "project-only hook kept"                            reg PreToolUse Bash session-gate.sh
 _assert "hook file kept (agents call it directly)"          test -f .claude/hooks/cmm-nudge.sh
+_assert "same matcher, other event kept (PostToolUse Read)" reg PostToolUse Read cmm-nudge.sh
+_assert "--dedupe-global installs nothing (.mcp.json)"      test ! -e .mcp.json
+_assert "--dedupe-global installs nothing (project hooks)"  test ! -e .claude/hooks/session-gate.sh
 
 # Tracked files are never touched.
 cp "$REPO_ROOT/rules/ctx-rules.md" .claude/rules/
 git add -f .claude/rules/ctx-rules.md
+python3 - <<EOF
+import json
+d = json.load(open(".claude/settings.json"))
+d["hooks"]["PreToolUse"].append({"matcher": "Read", "hooks": [{"type": "command", "command": "bash $P/.claude/hooks/cmm-nudge.sh"}]})
+json.dump(d, open(".claude/settings.json", "w"), indent=2)
+EOF
+git add -f .claude/settings.json
 dedupe
-_assert "git-tracked identical rule kept" test -f .claude/rules/ctx-rules.md
+_assert "git-tracked identical rule kept"           test -f .claude/rules/ctx-rules.md
+_assert "git-tracked settings.json not modified"    reg PreToolUse Read cmm-nudge.sh
 
 # Full --project install with a global rule present does not create the copy.
 export CLAUDE_CONFIG_DIR="$CFG"
@@ -80,6 +94,19 @@ echo n | bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-m
 _assert "--project skips rule shipped identically by global" test ! -e .claude/rules/ctx-rules.md
 _assert "--project still installs hook file agents call"     test -f .claude/hooks/cmm-nudge.sh
 _assert "--project unregisters the globally covered Read nudge" _not reg PreToolUse Read cmm-nudge.sh
+
+# A stale project copy (older content) must still be refreshed by --force rather than
+# skipped because the global copy is current — then deduped, not left beside it.
+echo "stale rule from an older install" > .claude/rules/ctx-rules.md
+echo n | bash "$SETUP" --project --force --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "--project --force refreshes then dedupes a stale rule copy" test ! -e .claude/rules/ctx-rules.md
+
+# Positive control: with no global install the same --project run registers the
+# Read nudge, so its absence above is the dedupe's doing.
+P3="$T/proj3"; mkdir -p "$P3" && cd "$P3" && git init -q
+echo n | CLAUDE_CONFIG_DIR="$T/empty-cfg" bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "control: without global, --project registers the Read nudge" reg PreToolUse Read cmm-nudge.sh
+_assert "control: without global, --project copies the rules"         test -f .claude/rules/ctx-rules.md
 
 echo ""; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
