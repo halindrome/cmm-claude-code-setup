@@ -13,6 +13,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 
 ### Fixed
 - **`setup.sh --global` no longer registers two hooks it never installs.** It added `track-cmm-calls.sh` and `track-ctx-calls.sh` to the global `settings.json`, but those scripts live in `hooks/project/` and were never copied to the global hooks directory. Every CMM and context-mode call then reported a non-blocking `exit 127` hook error. The project install already registers its own copies, so the global entries are gone, and re-running `setup.sh --global` (or `--all`) removes them from an existing install.
+- **A project install no longer loads the global rules and hooks a second time.**
+  - `--global` puts `ctx-rules.md`, `cmm-rules.md` and `cmm-agent-preamble.md` in the global rules dir. `--project` then copied the same files into `.claude/rules/`, and Claude Code loads both. That is about 30 KB of identical rules in every session.
+  - `--project` also registered `cmm-nudge.sh`, `cmm-grep-nudge.sh` and `user-prompt-submit-skill-nudge.sh` in `.claude/settings.json`, so each one ran twice whenever its event fired.
+  - `--project` now skips a rule the global dir already ships unchanged. It removes project rule files that are byte-identical to the global copy. It also unregisters a global-hook script when the global `settings.json` registers it for the same event and matcher and the two scripts are byte-identical.
+  - Hook files stay in `.claude/hooks/`, because agent frontmatter calls them directly. Drifted or git-tracked files are left alone.
+  - New `--dedupe-global` runs only this cleanup in the current project. `agent-cmm-gate.sh` now falls back to the global `cmm-agent-preamble.md`.
+  - Tests 45, 46, 51-integration and 51-upstream now use a scratch `CLAUDE_CONFIG_DIR` instead of the real global config. New `tests/test-dedupe-global.sh`.
 - **A search in another checkout now names that checkout's own CMM project, and says when it has no index yet.**
   - A linked worktree, a submodule worktree outside its superproject, or a sibling clone outside the session root is its own CMM project. The gates only knew about the session's project.
   - Observed 2026-11-14: a session edited a worktree, queried the session's project, got `results: 0`, decided "the worktree isn't indexed", and grepped from then on. `ctx-execute-cmm-nudge` and `grep-cmm-gate` stayed silent for the other repo; `cmm-grep-nudge` named the wrong project.

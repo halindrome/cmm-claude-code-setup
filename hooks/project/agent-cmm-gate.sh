@@ -92,10 +92,18 @@ fi
 
 # --- Keywords missing: block and provide full instructions ---
 # Prefer the canonical, installed preamble asset (rules/cmm-agent-preamble.md ->
-# .claude/rules/cmm-agent-preamble.md) as the single source of truth. Fall back
-# to the inline block for pre-asset installs. Emit everything to stderr, exit 2.
+# .claude/rules/cmm-agent-preamble.md, or the global rules dir when setup.sh skipped
+# the identical project copy) as the single source of truth. Fall back to the
+# inline block for pre-asset installs. Emit everything to stderr, exit 2.
 _HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 _PREAMBLE="$_HOOK_DIR/../rules/cmm-agent-preamble.md"
+# Same lookup order as setup.sh detect_config_dir / lib _cmm_config_dir.
+if [ ! -f "$_PREAMBLE" ]; then
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then _cfg="$CLAUDE_CONFIG_DIR"
+  elif [ -d "$HOME/.config/claude-code" ]; then _cfg="$HOME/.config/claude-code"
+  else _cfg="$HOME/.claude"; fi
+  _PREAMBLE="$_cfg/rules/cmm-agent-preamble.md"
+fi
 if [ -f "$_PREAMBLE" ]; then
   {
     echo "BLOCKED: Agent prompt does not reference codebase-memory-mcp tools."
