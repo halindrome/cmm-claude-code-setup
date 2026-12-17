@@ -2286,6 +2286,8 @@ install_project() {
   #     (vbw-debugger / vbw-lead / vbw-dev / vbw-qa / vbw-docs) as
   #     "bash .claude/hooks/ctx-execute-enforcer.sh"; the wildcard loop below copies it
   #     and set_executable runs against it — no dedicated copy_file branch needed.
+  #   ctx-default-intent.sh — PreToolUse on ctx_execute, never blocks: gives a shell payload with no
+  #     intent= a default one via updatedInput, so large output returns in search mode.
   #   index-root-gate.sh — PreToolUse:mcp__codebase-memory-mcp__index_repository hard-block for subtree indexing in monorepos (phase 65)
   #   ctx-payload-guard.sh — PreToolUse on all three ctx execution tools (both name forms):
   #     hard-blocks output truncation inside ctx payloads (cmd | head/tail, stdout > file).

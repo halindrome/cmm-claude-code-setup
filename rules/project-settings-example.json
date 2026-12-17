@@ -138,6 +138,16 @@
             "_comment": "Advisory (never blocks): warns when a shell payload uses bash-only syntax. ctx_execute runs $SHELL (zsh), not bash, and language=bash is not a distinct runtime. One hook per matcher entry — merge_settings_json dedups on command basename, so pairing two hooks in one entry duplicates the first on re-run"
           }
         ]
+      },
+      {
+        "matcher": "mcp__plugin_context-mode_context-mode__ctx_execute|mcp__context-mode__ctx_execute",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/ctx-default-intent.sh",
+            "_comment": "Never blocks: adds a default intent= to a shell ctx_execute call that has none (via updatedInput), so output over 5KB returns in search mode instead of raw. Skipped in auto permission mode, where a changed MCP input can be denied."
+          }
+        ]
       }
     ],
     "PostToolUse": [

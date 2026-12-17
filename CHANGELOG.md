@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 ## [Unreleased]
 
 ### Added
+- **`ctx-default-intent.sh` adds a default `intent=` to shell `ctx_execute` calls that have none.** It uses `updatedInput`, so output over 5KB returns in search mode instead of raw, with no extra turn and no permission change. Over 30 days, 85% of `ctx_execute` calls carried no intent. The hook skips non-shell payloads, `ctx_execute_file` and auto permission mode, where a hook-changed MCP input can be denied. Register it from `rules/project-settings-example.json`.
 - **`make measure` now reports whether CMM and context-mode calls actually worked.** Section 10 classifies every call as ok, empty (a search found nothing), error, or blocked by a hook, per tool. Section 10b shows what the agent did next after a CMM call came back empty or errored: retried in the graph, or fell back to Read/Grep/Bash. `analyze-enforcement.py --help` now prints usage instead of crashing.
 
 ### Fixed

@@ -1,7 +1,7 @@
 #!/bin/bash
 # track-hook-blocks.sh — Inline call from blocking hooks to increment block counts
 # Usage: bash .claude/hooks/track-hook-blocks.sh <type> [reason]
-#   types: read | bash | ctx_payload | ctx_payload_exempt | bash_exempt | bash_unarmed
+#   types: read | bash | ctx_payload | ctx_payload_exempt | bash_exempt | bash_unarmed | ctx_intent_default
 # Silent, never blocks, always exits 0.
 #
 # Install: cp hooks/project/track-hook-blocks.sh .claude/hooks/ && chmod +x .claude/hooks/track-hook-blocks.sh
@@ -10,7 +10,8 @@
 #
 # NOT-A-BLOCK TYPES
 # -----------------
-# `bash_exempt` and `bash_unarmed` record a command the enforcer ALLOWED. They
+# `bash_exempt` and `bash_unarmed` record a command the enforcer ALLOWED;
+# `ctx_intent_default` records a ctx_execute call ctx-default-intent.sh rewrote. They
 # must not bump total_blocks -- an allow is not a block, and counting it as one
 # inflates the very number used to judge whether the gate is working. Every
 # unrecognised type used to land in exactly that hole: it fell through all the
@@ -91,7 +92,14 @@ except (FileNotFoundError, json.JSONDecodeError):
 # Callers spell the type with either separator ('bash-compound', 'bash_unarmed').
 hook_type = hook_type.replace('-', '_')
 
-ALLOW_TYPES = ('bash_exempt', 'bash_unarmed')
+# type -> key prefix in data['allows']. The two enforcer prefixes are unchanged
+# from when the key was derived from the type; ctx_intent_default is the rewrite
+# ctx-default-intent.sh makes (an allow that changed the call, not a block).
+ALLOW_TYPES = {
+    'bash_exempt':        'ctx-execute-enforcer-exempt',
+    'bash_unarmed':       'ctx-execute-enforcer-unarmed',
+    'ctx_intent_default': 'ctx-default-intent',
+}
 
 # Every type any hook in this stack passes, mapped to its by_hook key. Keep this
 # table in sync with the call sites -- grep hooks/ for track-hook-blocks.sh
@@ -125,7 +133,7 @@ if (hook_type in ALLOW_TYPES
     if hook_type in ALLOW_TYPES:
         # Reason is hook-supplied, but sanitise before it becomes a JSON key.
         reason = re.sub(r'[^a-z0-9-]', '', (hook_reason or 'unspecified').lower())[:32] or 'unspecified'
-        key = 'ctx-execute-enforcer-%s-%s' % (hook_type.split('_')[1], reason)
+        key = '%s-%s' % (ALLOW_TYPES[hook_type], reason)
         data.setdefault('allows', {})[key] = data.get('allows', {}).get(key, 0) + 1
     with open(temp_path, 'w') as f:
         json.dump(data, f, indent=2)
