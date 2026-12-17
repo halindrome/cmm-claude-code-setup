@@ -462,13 +462,13 @@ else
         fi
     done
 
-    # 14c/14d: the same check is inlined in five hooks; pin every copy, both ways, with a
+    # 14c/14d: the same check is inlined in four hooks; pin every copy, both ways, with a
     # fixture that needs no submodule support (Test 13b SKIPs when that fixture can't build).
     # Minimal PATH + empty HOME: no codebase-memory-mcp binary, so cmm-session-start
     # cannot launch a background indexer from the fixture.
     WT14_HOME="$WT14_TMP/home"; mkdir -p "$WT14_HOME" "$WT14_TMP/clone/.claude/hooks"
     _WT="$WT14_TMP/outside"
-    for _h in session-gate cmm-session-start cmm-sentinel-writer context-mode-sentinel-writer ctx-execute-enforcer; do
+    for _h in session-gate cmm-session-start cmm-sentinel-writer context-mode-sentinel-writer; do
         cp "$SCRIPT_DIR/../hooks/project/$_h.sh" "$_WT/.claude/hooks/$_h.sh"
         cp "$SCRIPT_DIR/../hooks/project/$_h.sh" "$WT14_TMP/clone/.claude/hooks/$_h.sh"
         for _dir in "$_WT" "$WT14_TMP/clone"; do

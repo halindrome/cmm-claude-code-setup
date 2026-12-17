@@ -1,17 +1,21 @@
 #!/bin/bash
 # track-hook-blocks.sh — Inline call from blocking hooks to increment block counts
 # Usage: bash .claude/hooks/track-hook-blocks.sh <type> [reason]
-#   types: read | bash | ctx_payload | ctx_payload_exempt | bash_exempt | bash_unarmed | ctx_intent_default
+#   types: read | bash | ctx_payload | ctx_payload_exempt | ctx_payload_note | bash_exempt | bash_unarmed | ctx_intent_default
 # Silent, never blocks, always exits 0.
 #
 # Install: cp hooks/project/track-hook-blocks.sh .claude/hooks/ && chmod +x .claude/hooks/track-hook-blocks.sh
-# Called by: cmm-nudge.sh (read blocks), ctx-execute-enforcer.sh (bash blocks,
-#            exemptions, and unarmed passes)
+# Called by: the stack's gate hooks (blocks) and ctx-default-intent.sh /
+#            ctx-payload-guard.sh (allows). The bash_* types came from the
+#            retired ctx-execute-enforcer.sh.
 #
 # NOT-A-BLOCK TYPES
 # -----------------
 # `bash_exempt` and `bash_unarmed` record a command the enforcer ALLOWED;
-# `ctx_intent_default` records a ctx_execute call ctx-default-intent.sh rewrote. They
+# `ctx_intent_default` records a ctx_execute call ctx-default-intent.sh rewrote;
+# `ctx_payload_note` records a truncating pipe ctx-payload-guard.sh allowed with a note.
+# (bash_exempt / bash_unarmed came from ctx-execute-enforcer.sh, retired 2026-12-17;
+# kept so counters from older installs still parse.) They
 # must not bump total_blocks -- an allow is not a block, and counting it as one
 # inflates the very number used to judge whether the gate is working. Every
 # unrecognised type used to land in exactly that hole: it fell through all the
@@ -99,6 +103,7 @@ ALLOW_TYPES = {
     'bash_exempt':        'ctx-execute-enforcer-exempt',
     'bash_unarmed':       'ctx-execute-enforcer-unarmed',
     'ctx_intent_default': 'ctx-default-intent',
+    'ctx_payload_note':   'ctx-payload-guard-note',
 }
 
 # Every type any hook in this stack passes, mapped to its by_hook key. Keep this

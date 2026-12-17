@@ -27,7 +27,7 @@ fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 EXCLUDED="session-gate.sh reindex-after-commit.sh track-hook-blocks.sh cmm-nudge.sh agent-cmm-gate.sh"
 
 # Files that MUST be migrated
-MIGRATED="track-cmm-calls.sh track-ctx-calls.sh cmm-sentinel-writer.sh context-mode-sentinel-writer.sh cmm-query-stale-advisory.sh subagent-cmm-startup.sh cmm-session-start.sh ctx-execute-enforcer.sh"
+MIGRATED="track-cmm-calls.sh track-ctx-calls.sh cmm-sentinel-writer.sh context-mode-sentinel-writer.sh cmm-query-stale-advisory.sh subagent-cmm-startup.sh cmm-session-start.sh"
 
 # ===================================================================
 echo "=== Test 1: No inline git traversal in migrated hooks ==="

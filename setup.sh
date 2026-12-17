@@ -88,6 +88,7 @@ DEPRECATED_HOOKS=(
   "context-mode-event-logger.sh"
   "context-mode-pre-compact.sh"
   "ctx-annotate-nudge.sh"
+  "ctx-execute-enforcer.sh"  # retired 2026-12-17, see docs/retired-hooks.md
 )
 
 # ---------------------------------------------------------------------------
@@ -2281,17 +2282,14 @@ install_project() {
   #   subagent-cmm-startup.sh — SubagentStart advisory hook (injects CMM state into all subagents via additionalContext)
   #   grep-cmm-gate.sh — PreToolUse:Grep hard-block for source-code search in indexed repos (phase 46)
   #   ctx-execute-cmm-nudge.sh — PreToolUse:mcp__plugin_context-mode_context-mode__ctx_execute|mcp__context-mode__ctx_execute hard-block for grep-laundered code search (phase 46)
-  #   ctx-execute-enforcer.sh — PreToolUse:Bash hard-block for piped commands (`cmd | head`, `| grep`),
-  #     routing them through ctx_execute. Other Bash, sequencing included, is allowed.
-  #     Source: hooks/project/ctx-execute-enforcer.sh. Wired into VBW agent frontmatter
-  #     (vbw-debugger / vbw-lead / vbw-dev / vbw-qa / vbw-docs) as
-  #     "bash .claude/hooks/ctx-execute-enforcer.sh"; the wildcard loop below copies it
-  #     and set_executable runs against it — no dedicated copy_file branch needed.
+  #   (ctx-execute-enforcer.sh, the PreToolUse:Bash gate, was retired 2026-12-17 and is purged
+  #     via DEPRECATED_HOOKS; see docs/retired-hooks.md.)
   #   ctx-default-intent.sh — PreToolUse on ctx_execute, never blocks: gives a shell payload with no
   #     intent= a default one via updatedInput, so large output returns in search mode.
   #   index-root-gate.sh — PreToolUse:mcp__codebase-memory-mcp__index_repository hard-block for subtree indexing in monorepos (phase 65)
   #   ctx-payload-guard.sh — PreToolUse on all three ctx execution tools (both name forms):
-  #     hard-blocks output truncation inside ctx payloads (cmd | head/tail, stdout > file).
+  #     hard-blocks stdout redirected to a file inside ctx payloads; a cmd | head/tail pipe is
+  #     allowed with a one-line note (blocking it cost more turns than it saved).
   #     Deliberately separate from ctx-execute-cmm-nudge.sh, whose parser fails OPEN on pipes
   #     by design; this one must fire ON them. No bypass marker.
   #   ctx-shell-compat.sh — PreToolUse on the same six ctx tool names, ADVISORY (never blocks):

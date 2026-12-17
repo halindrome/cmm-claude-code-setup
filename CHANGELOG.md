@@ -8,11 +8,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 
 ## [Unreleased]
 
-### Changed
-- **`ctx-execute-enforcer` now blocks only piped Bash commands.** Any Bash command without a pipe is allowed, including sequences chained with `&&`, `;` or newlines. A 30-day audit (1,543 transcripts, 142k calls) found:
-  - The old "route this command through ctx_execute" block cost more than it saved. Only 4% of redirected calls ended up keeping output out of context, because the retry carried no `intent=`.
+### Removed
+- **`ctx-execute-enforcer` is retired.** It no longer blocks Bash commands, and re-running `setup.sh` deletes it from existing installs, including the VBW agent frontmatter. A 30-day audit (1,543 transcripts, 142k calls) and a 45-day follow-up found:
+  - The "route this command through ctx_execute" block cost more than it saved. Only 4% of redirected calls ended up keeping output out of context, because the retry carried no `intent=`.
   - 66% of "compound shell command" blocks were plain sequencing. Some were caused only by the `&` in `2>&1`.
-  - Pipes (`| head`, `| tail`, `| grep`) are still blocked. Whether that block pays for itself is being measured separately.
+  - Truncating pipes did not cause re-runs. Commands capped with `head`/`tail` were re-run 1.7% of the time, against 1.8% for uncapped ones.
+
+  `docs/retired-hooks.md` records the last versions and how to restore them.
+
+### Changed
+- **`ctx-payload-guard` now allows a `| head` / `| tail` pipe inside a ctx payload and adds a one-line note instead of blocking.** Over 45 days the pipe block cost 2,598 extra turns, about 471M context tokens (97% of them cache reads) and about 2.7 hours, to prevent re-runs worth about 11M tokens. Redirecting stdout to a file is still blocked, because nothing gets captured. The allows are counted as `ctx_payload_note`.
+- **`ctx-rules`:** the truncation rule now reads "Avoid" instead of "Never" and gives the measured reason.
 
 ### Added
 - **`ctx-default-intent.sh` adds a default `intent=` to shell `ctx_execute` calls that have none.** It uses `updatedInput`, so output over 5KB returns in search mode instead of raw, with no extra turn and no permission change. Over 30 days, 85% of `ctx_execute` calls carried no intent. The hook skips non-shell payloads, `ctx_execute_file` and auto permission mode, where a hook-changed MCP input can be denied. Register it from `rules/project-settings-example.json`.

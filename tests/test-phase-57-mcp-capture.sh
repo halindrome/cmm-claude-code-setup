@@ -8,7 +8,7 @@
 # three plugin-form `mcp__plugin_context-mode_context-mode__ctx_execute[_file|
 # _batch_execute]` matchers to PRE_TOOL_USE_MATCHERS. Phase 57 plan 01 brought
 # our project's setup.sh, merge_context_mode_hooks, and the three project
-# hooks (track-ctx-calls.sh, ctx-execute-enforcer.sh, ctx-execute-cmm-nudge.sh)
+# hooks (track-ctx-calls.sh, ctx-payload-guard.sh, ctx-execute-cmm-nudge.sh)
 # in line with this canonical inventory and added dual-coverage probes for
 # both install forms (plugin form FIRST per G3; MCP-server form as legacy).
 #
@@ -28,7 +28,7 @@
 #            The three installed project hooks each reference the plugin-form
 #            prefix `mcp__plugin_context-mode_context-mode__` in their probe /
 #            matcher comment logic — proving the dual-coverage path is wired.
-#            Counts: track-ctx-calls.sh >= 1, ctx-execute-enforcer.sh >= 1,
+#            Counts: track-ctx-calls.sh >= 1, ctx-payload-guard.sh >= 1,
 #            ctx-execute-cmm-nudge.sh >= 1.
 #
 #   Case 3 — Hook invocation under plugin-form tool_name:
@@ -156,7 +156,7 @@ CASE="case 2 - project-hook plugin-form awareness"
 
 PLUGIN_PREFIX_RE='mcp__plugin_context-mode_context-mode__'
 
-for hook in track-ctx-calls.sh ctx-execute-enforcer.sh ctx-execute-cmm-nudge.sh; do
+for hook in track-ctx-calls.sh ctx-payload-guard.sh ctx-execute-cmm-nudge.sh; do
     hook_path="$HOOKS_DIR/$hook"
     if [ ! -f "$hook_path" ]; then
         _fail "$CASE - $hook not installed at $hook_path"
@@ -201,7 +201,7 @@ else
     _fail "$CASE - track-ctx-calls.sh not executable at $HOOKS_DIR/track-ctx-calls.sh"
 fi
 
-# Synthesized PreToolUse-shape payload for the enforcer / nudge hooks.
+# Synthesized PreToolUse-shape payload for the payload-guard / nudge hooks.
 read -r -d '' PRE_PAYLOAD <<JSON || true
 {
   "hook_event_name": "PreToolUse",
@@ -211,29 +211,21 @@ read -r -d '' PRE_PAYLOAD <<JSON || true
 }
 JSON
 
-# ctx-execute-enforcer.sh blocks Bash, not ctx_execute itself. With a plugin-
-# form ctx_execute tool_name the hook should fall through (exit 0 — the
-# matcher in settings.json is "Bash", so this is a defense-in-depth check
-# that the script handles a non-Bash tool_name gracefully).
-#
-# Invoke from inside $PROJECT so the enforcer's path-integrity guard
-# (_SCRIPT_ROOT vs git-toplevel) does NOT fire — otherwise the guard exits 2
-# before the plugin-form parser is ever reached and the test becomes vacuous.
-if [ -x "$HOOKS_DIR/ctx-execute-enforcer.sh" ]; then
-    ( cd "$PROJECT" && echo "$PRE_PAYLOAD" | bash "$HOOKS_DIR/ctx-execute-enforcer.sh" ) \
-        >"$SCRATCH/enf.out" 2>"$SCRATCH/enf.err"
+# ctx-payload-guard.sh matches ctx_execute in both name forms. The plugin-form
+# payload is a clean `echo`, so it must exit 0 with empty stdout: no block and
+# no note. A parse failure on the plugin-form name would surface as a non-zero
+# exit or a python traceback on stderr.
+if [ -x "$HOOKS_DIR/ctx-payload-guard.sh" ]; then
+    ( cd "$PROJECT" && echo "$PRE_PAYLOAD" | bash "$HOOKS_DIR/ctx-payload-guard.sh" ) \
+        >"$SCRATCH/pg.out" 2>"$SCRATCH/pg.err"
     rc=$?
-    # With the path-integrity guard inert, exit 0 is the canonical fall-through
-    # path (the matcher is Bash, a plugin-form ctx_execute tool_name must not
-    # be blocked). A python traceback or parse error would produce a non-zero
-    # exit with diagnostic stderr.
-    if [ "$rc" -eq 0 ] && ! grep -qE 'Traceback|SyntaxError|python[0-9]*: ' "$SCRATCH/enf.err"; then
-        _pass "$CASE - ctx-execute-enforcer.sh fell through (exit 0) under plugin-form payload"
+    if [ "$rc" -eq 0 ] && [ ! -s "$SCRATCH/pg.out" ] && ! grep -qE 'Traceback|SyntaxError|python[0-9]*: ' "$SCRATCH/pg.err"; then
+        _pass "$CASE - ctx-payload-guard.sh allows a clean plugin-form payload (exit 0, no note)"
     else
-        _fail "$CASE - ctx-execute-enforcer.sh exited $rc under plugin-form payload (stderr: $(head -5 "$SCRATCH/enf.err"))"
+        _fail "$CASE - ctx-payload-guard.sh rc=$rc under plugin-form payload (stdout: $(cat "$SCRATCH/pg.out") stderr: $(head -5 "$SCRATCH/pg.err"))"
     fi
 else
-    _fail "$CASE - ctx-execute-enforcer.sh not executable at $HOOKS_DIR/ctx-execute-enforcer.sh"
+    _fail "$CASE - ctx-payload-guard.sh not executable at $HOOKS_DIR/ctx-payload-guard.sh"
 fi
 
 # ctx-execute-cmm-nudge.sh: this is the hook most affected by plugin-form —

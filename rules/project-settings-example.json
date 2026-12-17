@@ -54,16 +54,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/ctx-execute-enforcer.sh",
-            "_comment": "Blocks piped Bash commands (cmd | head, | grep), redirecting them to ctx_execute; all other Bash is allowed (no-ops if Context Mode not installed)"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
             "command": "bash .claude/hooks/cwd-guard.sh",
             "_comment": "Blocks persistent 'cd' away from the project root to prevent shell cwd drift (which breaks sentinel-hash matching in monorepos/submodules); allows absolute paths, git -C, subshells, and re-anchoring to root. Bypass with '# cwd-exempt'."
           }
@@ -125,7 +115,7 @@
           {
             "type": "command",
             "command": "bash .claude/hooks/ctx-payload-guard.sh",
-            "_comment": "Hard-blocks output truncation inside ctx payloads (cmd | head/tail, stdout > file); stderr redirects and tee are never blocked. No bypass marker."
+            "_comment": "Hard-blocks stdout redirected to a file inside ctx payloads (nothing gets captured); a cmd | head/tail pipe is allowed with a one-line note. stderr redirects and tee are never blocked. No bypass marker."
           }
         ]
       },
@@ -166,7 +156,7 @@
           {
             "type": "command",
             "command": "bash .claude/hooks/context-mode-sentinel-writer.sh",
-            "_comment": "Writes Context Mode sentinel to unblock ctx-execute-enforcer. Matches both plugin form (mcp__plugin_context-mode_context-mode__*) and legacy MCP-server form (mcp__context-mode__*)."
+            "_comment": "Writes the Context Mode sentinel that session-gate and subagent-cmm-startup read. Matches both plugin form (mcp__plugin_context-mode_context-mode__*) and legacy MCP-server form (mcp__context-mode__*)."
           }
         ]
       },

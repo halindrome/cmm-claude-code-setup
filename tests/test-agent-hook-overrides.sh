@@ -31,8 +31,7 @@ AGENTS=(
 
 # ─── Hook Expectations ───────────────────────────────────────────────────
 # Returns space-separated list of hooks an agent MUST have.
-# Logic: cmm-nudge (all with Read), ctx-execute-enforcer (agents with Bash,
-# except scout), reindex-after-commit (agents that commit), track-cmm-calls
+# Logic: cmm-nudge (all with Read), reindex-after-commit (agents that commit), track-cmm-calls
 # (all), cmm-query-stale-advisory (all).
 _must_have_hooks() {
   local agent="$1"
@@ -41,13 +40,11 @@ _must_have_hooks() {
   # was misread as a turn-terminator. See must-not-have list below.)
   local hooks="cmm-nudge.sh track-cmm-calls.sh cmm-query-stale-advisory.sh cmm-orient-nudge.sh"
   case "$agent" in
-    vbw-dev)       hooks="$hooks ctx-execute-enforcer.sh reindex-after-commit.sh webfetch-nudge.sh" ;;
-    vbw-debugger)  hooks="$hooks ctx-execute-enforcer.sh reindex-after-commit.sh" ;;
-    vbw-qa)        hooks="$hooks ctx-execute-enforcer.sh" ;;
-    vbw-lead)      hooks="$hooks ctx-execute-enforcer.sh webfetch-nudge.sh" ;;
-    vbw-docs)      hooks="$hooks ctx-execute-enforcer.sh" ;;
-    vbw-scout)     hooks="$hooks webfetch-nudge.sh" ;; # No Bash — no ctx-execute-enforcer or reindex
-    vbw-architect) ;; # No Bash — no ctx-execute-enforcer or reindex
+    vbw-dev)       hooks="$hooks reindex-after-commit.sh webfetch-nudge.sh" ;;
+    vbw-debugger)  hooks="$hooks reindex-after-commit.sh" ;;
+    vbw-lead)      hooks="$hooks webfetch-nudge.sh" ;;
+    vbw-scout)     hooks="$hooks webfetch-nudge.sh" ;; # No Bash — no reindex
+    vbw-architect) ;; # No Bash — no reindex
   esac
   echo "$hooks"
 }
@@ -66,12 +63,13 @@ _must_not_have_hooks() {
   #   - ctx-annotate-nudge.sh: retired post-phase-51 (its reminder duplicated
   #     rules/ctx-rules.md guidance loaded every turn, and the duplication caused
   #     the model to misread the nudge as a turn-terminator).
-  local retired_from_frontmatter="ctx-search-nudge.sh ctx-annotate-nudge.sh"
+  #   - ctx-execute-enforcer.sh: retired 2026-12-17 (docs/retired-hooks.md).
+  local retired_from_frontmatter="ctx-search-nudge.sh ctx-annotate-nudge.sh ctx-execute-enforcer.sh"
 
   local hooks="$parent_only $retired_from_frontmatter"
   case "$agent" in
-    vbw-scout)     hooks="$hooks ctx-execute-enforcer.sh reindex-after-commit.sh" ;;
-    vbw-architect) hooks="$hooks ctx-execute-enforcer.sh reindex-after-commit.sh webfetch-nudge.sh" ;;
+    vbw-scout)     hooks="$hooks reindex-after-commit.sh" ;;
+    vbw-architect) hooks="$hooks reindex-after-commit.sh webfetch-nudge.sh" ;;
     vbw-qa)        hooks="$hooks reindex-after-commit.sh webfetch-nudge.sh" ;;
     vbw-lead)      hooks="$hooks reindex-after-commit.sh" ;;
     vbw-docs)      hooks="$hooks reindex-after-commit.sh webfetch-nudge.sh" ;;

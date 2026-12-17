@@ -3,8 +3,8 @@
 # Verifies that setup.sh --project installs the two new phase-46 project hooks
 # (grep-cmm-gate.sh, ctx-execute-cmm-nudge.sh) into .claude/hooks/, registers
 # both in .claude/settings.json under hooks.PreToolUse, and is idempotent on
-# re-run. Also verifies the ctx-execute-enforcer.sh CMM-search suffix is
-# present in the installed copy.
+# re-run. Also verifies the retired ctx-execute-enforcer.sh is not installed,
+# and that a re-run purges an old copy and its settings.json entry.
 # Usage: bash tests/test-phase-46-bundle-install.sh
 # Exit: 0 = all pass, 1 = any failure
 
@@ -51,11 +51,10 @@ _assert "grep-cmm-gate.sh installed" test -f ".claude/hooks/grep-cmm-gate.sh"
 _assert "grep-cmm-gate.sh is executable" test -x ".claude/hooks/grep-cmm-gate.sh"
 _assert "ctx-execute-cmm-nudge.sh installed" test -f ".claude/hooks/ctx-execute-cmm-nudge.sh"
 _assert "ctx-execute-cmm-nudge.sh is executable" test -x ".claude/hooks/ctx-execute-cmm-nudge.sh"
-_assert "ctx-execute-enforcer.sh installed" test -f ".claude/hooks/ctx-execute-enforcer.sh"
-
-# --- CMM-search suffix present in installed enforcer ---
-_assert "ctx-execute-enforcer.sh contains CMM-search suffix" \
-    grep -qF 'search_code / search_graph (CMM)' .claude/hooks/ctx-execute-enforcer.sh
+# Retired 2026-12-17 (docs/retired-hooks.md).
+_assert "retired ctx-execute-enforcer.sh not installed" test ! -e ".claude/hooks/ctx-execute-enforcer.sh"
+_assert "retired ctx-execute-enforcer.sh not registered" \
+    python3 -c "import sys; sys.exit('ctx-execute-enforcer' in open('.claude/settings.json').read())"
 
 # --- settings.json is valid JSON ---
 _assert "settings.json is valid JSON" python3 -m json.tool .claude/settings.json
@@ -168,6 +167,24 @@ for h in grep-cmm-gate.sh ctx-execute-cmm-nudge.sh; do
         FAIL=$((FAIL+1))
     fi
 done
+
+# --- An install from before the retirement is purged on re-run ---
+printf '#!/bin/bash\nexit 0\n' > .claude/hooks/ctx-execute-enforcer.sh
+python3 -c "
+import json
+p = '.claude/settings.json'
+d = json.load(open(p))
+d['hooks']['PreToolUse'].append({'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'bash .claude/hooks/ctx-execute-enforcer.sh'}]})
+json.dump(d, open(p, 'w'), indent=2)
+"
+echo "n" | bash "$REPO_ROOT/setup.sh" --project --yes --skip-mcp-check >/dev/null 2>&1 || {
+    echo "FAIL: setup.sh --project purge run exited non-zero"
+    FAIL=$((FAIL+1))
+}
+_assert "re-run deletes an old ctx-execute-enforcer.sh" test ! -e ".claude/hooks/ctx-execute-enforcer.sh"
+_assert "re-run prunes its settings.json entry" \
+    python3 -c "import sys; sys.exit('ctx-execute-enforcer' in open('.claude/settings.json').read())"
+_assert "settings.json still valid JSON after purge" python3 -m json.tool .claude/settings.json
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

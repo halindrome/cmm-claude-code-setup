@@ -11,7 +11,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 AGENTS_DIR="$PROJECT_ROOT/agents"
 CMM_NUDGE="$PROJECT_ROOT/hooks/global/cmm-nudge.sh"
-CTX_ENFORCER="$PROJECT_ROOT/hooks/project/ctx-execute-enforcer.sh"
 WEBFETCH_NUDGE="$PROJECT_ROOT/hooks/global/webfetch-nudge.sh"
 
 PASS=0; FAIL=0
@@ -57,7 +56,6 @@ echo "live" > "/tmp/context-mode-ready-${FAKE_PROJ_HASH}"
 
 # Copy hooks into fake project so ctx-execute-enforcer's path integrity check passes
 cp "$CMM_NUDGE" "$FAKE_PROJ/.claude/hooks/cmm-nudge.sh" 2>/dev/null || true
-cp "$CTX_ENFORCER" "$FAKE_PROJ/.claude/hooks/ctx-execute-enforcer.sh" 2>/dev/null || true
 cp "$WEBFETCH_NUDGE" "$FAKE_PROJ/.claude/hooks/webfetch-nudge.sh" 2>/dev/null || true
 # track-hook-blocks.sh is called by both hooks
 if [ -f "$PROJECT_ROOT/hooks/project/track-hook-blocks.sh" ]; then
@@ -125,7 +123,6 @@ AGENT_HOOKS=(
 
 # Use the installed hooks in the fake project (mirrors real agent frontmatter paths)
 FAKE_CMM_NUDGE="$FAKE_PROJ/.claude/hooks/cmm-nudge.sh"
-FAKE_CTX_ENFORCER="$FAKE_PROJ/.claude/hooks/ctx-execute-enforcer.sh"
 
 # ─── Test: cmm-nudge.sh — soft per-file read budget (advisory, NEVER blocks) ──
 echo "=== cmm-nudge.sh: Read soft-budget per agent (always exit 0) ==="
@@ -151,48 +148,17 @@ for entry in "${AGENT_HOOKS[@]}"; do
     "{\"tool_input\":{\"file_path\":\"$FAKE_PROJ/big_module.py\",\"offset\":10,\"limit\":20}}"
 done
 
-# ─── Test: ctx-execute-enforcer.sh blocks large-output Bash commands ──────
+# ─── Test: no agent registers the retired ctx-execute-enforcer ──────────
+# Retired 2026-12-17 (docs/retired-hooks.md); setup.sh purges installed copies.
 echo ""
-echo "=== ctx-execute-enforcer.sh: Bash enforcement per agent ==="
+echo "=== Retired: no agent references ctx-execute-enforcer ==="
 for entry in "${AGENT_HOOKS[@]}"; do
   IFS='|' read -r agent has_nudge has_ctx <<< "$entry"
   [ ! -f "$AGENTS_DIR/$agent.md" ] && continue
-  [ "$has_ctx" != "yes" ] && continue
-
-  # Should BLOCK: piped output (the only shape the enforcer still blocks)
-  _assert_hook "$agent: Bash 'npm test | tail' BLOCKED" "$FAKE_CTX_ENFORCER" 2 \
-    '{"tool_name":"Bash","tool_input":{"command":"npm test | tail -20"}}'
-
-  # Should ALLOW: unpiped command, even a large-output one
-  _assert_hook "$agent: Bash 'npm test' allowed" "$FAKE_CTX_ENFORCER" 0 \
-    '{"tool_name":"Bash","tool_input":{"command":"npm test"}}'
-
-  # Should ALLOW: git commit (exempt)
-  _assert_hook "$agent: Bash 'git commit' allowed" "$FAKE_CTX_ENFORCER" 0 \
-    '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"fix: test\""}}'
-
-  # Should ALLOW: mkdir (exempt)
-  _assert_hook "$agent: Bash 'mkdir' allowed" "$FAKE_CTX_ENFORCER" 0 \
-    '{"tool_name":"Bash","tool_input":{"command":"mkdir -p /tmp/test"}}'
-
-  # Should ALLOW: ctx-exempt bypass
-  _assert_hook "$agent: Bash 'npm test | tail # ctx-exempt' bypassed" "$FAKE_CTX_ENFORCER" 0 \
-    '{"tool_name":"Bash","tool_input":{"command":"npm test | tail -20 # ctx-exempt"}}'
-done
-
-# ─── Test: Agents WITHOUT ctx-execute-enforcer are not wired ─────────────
-echo ""
-echo "=== Negative: agents without Bash hooks ==="
-for entry in "${AGENT_HOOKS[@]}"; do
-  IFS='|' read -r agent has_nudge has_ctx <<< "$entry"
-  [ ! -f "$AGENTS_DIR/$agent.md" ] && continue
-  [ "$has_ctx" != "no" ] && continue
-
-  # Confirm the hook is NOT referenced in agent frontmatter
   if grep -q 'ctx-execute-enforcer' "$AGENTS_DIR/$agent.md"; then
-    fail "$agent: has ctx-execute-enforcer (should not — no Bash access)"
+    fail "$agent: still references retired ctx-execute-enforcer"
   else
-    pass "$agent: correctly lacks ctx-execute-enforcer"
+    pass "$agent: does not reference ctx-execute-enforcer"
   fi
 done
 

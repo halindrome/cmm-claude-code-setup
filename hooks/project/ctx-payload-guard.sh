@@ -1,7 +1,8 @@
 #!/bin/bash
-# ctx-payload-guard.sh — PreToolUse hook: hard-block output truncation inside Context Mode payloads.
-# BLOCKING: exits 2 when a shell payload pipes stdout into head/tail, or redirects stdout to a file.
-# Both discard bytes before ctx_* can index them, so the output is never ctx_search-able later.
+# ctx-payload-guard.sh — PreToolUse hook: catch output discarded inside Context Mode payloads.
+# BLOCKING: exits 2 when a shell payload redirects stdout to a file (nothing is captured).
+# ADVISORY: a pipe into head/tail is allowed with a one-line additionalContext note (the
+# block cost more turns than the re-runs it prevented; see the note at the pipe branch).
 #
 # Install: cp hooks/project/ctx-payload-guard.sh .claude/hooks/ && chmod +x .claude/hooks/ctx-payload-guard.sh
 # Register in .claude/settings.json (plugin-form names FIRST, MCP-server-form second):
@@ -238,8 +239,7 @@ def _strip_all(text, spans):
     replacement, so an agent that pastes it gets blocked again on the next
     truncation -- the laundering loop this hook exists to close, rebuilt inside
     the hook itself. It converges eventually, one round per truncation, which is
-    still a round per truncation too many. `ctx-execute-enforcer.sh` already
-    strips all of them; this matches it.
+    still a round per truncation too many.
     """
     # MERGE overlapping spans before splicing. A redirect span can sit inside a
     # pipe-truncation span (`a | head -5 > out.log`): splicing the inner one
@@ -278,13 +278,15 @@ def check(text, language):
     redirects = [] if TEE.search(scrubbed) else list(redirect_hits(scrubbed, text))
     spans = [(m.start(), m.end()) for m in pipes]
     spans += [(m.start(), m.end()) for m, _ in redirects]
-    if pipes:
-        m = pipes[0]
-        return ("pipe", text[m.start():m.end()].strip(), "",
-                _strip_all(text, spans))
+    # Redirects FIRST: they still block, pipes only get a note. With pipes first,
+    # adding any `| head` to a payload let its stdout redirect through.
     if redirects:
         m, target = redirects[0]
         return ("redirect", text[m.start():m.end()].strip(), target,
+                _strip_all(text, spans))
+    if pipes:
+        m = pipes[0]
+        return ("pipe", text[m.start():m.end()].strip(), "",
                 _strip_all(text, spans))
     return None
 
@@ -309,10 +311,12 @@ else:
     if isinstance(code, str):
         payloads.append(("code", ti.get("language"), code))
 
-for label, lang, text in payloads:
-    r = check(text, lang)
-    if r is None:
-        continue
+# A redirect in ANY batch command outranks a pipe in an earlier one: redirects
+# block, pipes only get a note (same reason as the ordering inside check()).
+hits = [(label, check(text, lang)) for label, lang, text in payloads]
+hits = [h for h in hits if h[1] is not None]
+hits.sort(key=lambda h: h[1][0] != "redirect")   # stable: redirects first
+for label, r in hits[:1]:
     kind, token, target, suggested = r
     # One field per line, and whitespace in the token collapsed. A tab-delimited
     # record broke when a multi-line payload put a newline inside the token: the
@@ -390,28 +394,22 @@ case "$TOOL" in
     ASK="intent=" ;;
 esac
 
+# Truncating pipes are ALLOWED with a one-line note (2026-12-17). Over 45 days the
+# block cost 2,598 extra turns (~471M context tokens, 97% cache reads) to prevent
+# re-runs that cost ~11M: commands capped with head/tail were re-run 1.7% of the
+# time, the same rate as uncapped ones (1.8%). A note costs no turn. To restore
+# the block, see docs/retired-hooks.md.
 if [ "$KIND" = "pipe" ]; then
-  cat >&2 <<EOF
-[ctx-payload-guard] BLOCKED -- \`${TOKEN}\` discards output before Context Mode indexes it.
-Offending payload: ${LABEL}
-
-REPLACE WITH:
-${RECOVER}
-
-The pipe is dropped and ${ASK} added. Context Mode indexes the FULL output and returns only
-the sections matching your question, so truncating first throws data away for no context
-saving. Output over 5KB flips to FTS5 search-mode automatically.
-EOF
-  # Search mode answers "which sections match", not "the last N lines" -- the one
-  # thing a tail pipe does that intent= cannot. Name the spelling that keeps it.
-  case "$TOKEN" in
-    *tail*)
-      cat >&2 <<EOF
-Need the last lines specifically? Keep the output flowing and tail the copy:
-  <command> 2>&1 | tee run.log; tail -n 3 run.log
-EOF
-      ;;
-  esac
+  NOTE_TOKEN="$TOKEN" NOTE_ASK="$ASK" python3 -c '
+import json, os
+t, a = os.environ["NOTE_TOKEN"], os.environ["NOTE_ASK"]
+msg = ("[ctx-payload-guard] Allowed, but `%s` drops output before Context Mode indexes it, "
+       "so the cut lines are not ctx_search-able. If the output may be large, run it "
+       "unpiped with %s next time." % (t, a))
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
+' 2>/dev/null
+  bash "$(dirname "${BASH_SOURCE[0]}")/track-hook-blocks.sh" "ctx_payload_note" 2>/dev/null || true
+  exit 0
 else
   cat >&2 <<EOF
 [ctx-payload-guard] BLOCKED -- \`${TOKEN}\` sends stdout to a file, so nothing is captured.
