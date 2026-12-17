@@ -85,6 +85,19 @@ EXIT_CODE=0
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":""}}' | (cd "$FAKE_ROOT" && bash "$HOOK") >/dev/null 2>&1 || EXIT_CODE=$?
 if [ "$EXIT_CODE" -eq 0 ]; then _pass "empty command fail-open (exit 0)"; else _fail "empty command should fail-open (got $EXIT_CODE)"; fi
 
+# --- Subagent calls: cd does not persist between a subagent's Bash calls ---
+_run_json() {
+    local expected="$1" label="$2" json="$3" exit_code=0
+    printf '%s' "$json" | (cd "$FAKE_ROOT" && bash "$HOOK") >/dev/null 2>&1 || exit_code=$?
+    if [ "$exit_code" -eq "$expected" ]; then _pass "$label"; else _fail "$label (expected exit $expected, got $exit_code)"; fi
+}
+_run_json 0 "subagent persistent cd allowed (agent_id set)" \
+    '{"tool_name":"Bash","agent_id":"a1","agent_type":"qa-manager","tool_input":{"command":"cd /tmp/x; jq . a.json"}}'
+_run_json 2 "main-session persistent cd still blocked (no agent_id)" \
+    '{"tool_name":"Bash","tool_input":{"command":"cd /tmp/x; jq . a.json"}}'
+_run_json 2 "empty agent_id is not a subagent" \
+    '{"tool_name":"Bash","agent_id":"","tool_input":{"command":"cd apps/rest-api"}}'
+
 rm -rf "$FAKE_ROOT"
 
 # --- Static: lib integration (F-06 — the inline-fallback path above does not
