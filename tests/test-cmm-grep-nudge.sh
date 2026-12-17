@@ -409,6 +409,24 @@ _assert_exit "c25: plain cat of a source path still blocked" 2 \
 _assert_exit "c25: grep with its own term still blocked" 2 \
     "$(_c25_json 'grep -n changeTarget apps/mobile/src/comms.service.spec.ts')"
 
+# --- c26: verb and path must be in the SAME simple command ---
+# Observed 2026-12-17 (qa-manager subagent): a verb in one command paired with a
+# path in another, so running a script under lib/ and then reading a JSON file
+# was blocked as code search.
+echo "--- Test c26: verb and path in different commands ---"
+_assert_exit "c26: run lib/ script; cat a json -> allowed" 0 \
+    "$(_c25_json 'bash /x/qa/lib/set-phase.sh /tmp/s merging; cat panel-models.json')"
+_assert_exit "c26: subshell cd; run lib/ script; jq; cat -> allowed" 0 \
+    "$(_c25_json '( S=/tmp/s; cd $S; bash /x/qa/lib/set-phase.sh $S merging; cat panel-models.json )')"
+_assert_exit "c26: sed -n on lib/ file, then git grep a literal -> allowed" 0 \
+    "$(_c25_json "sed -n '1,4p' /w/lib/Foo.pm; git -C /w grep -n 'foo.cgi'")"
+_assert_exit "c26: separator inside quotes does not split" 2 \
+    "$(_c25_json "grep -n 'a;b' src/main.py")"
+_assert_exit "c26: same command after an unrelated one still blocked" 2 \
+    "$(_c25_json 'echo hi && cat src/main.py')"
+_assert_exit "c26: pipeline head still blocked" 2 \
+    "$(_c25_json 'find src/ -name x | xargs grep foo')"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1
