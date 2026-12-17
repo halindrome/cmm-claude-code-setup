@@ -69,6 +69,89 @@ if [ -n "$SUBAGENT_TYPE" ]; then
   fi
 fi
 
+KEYWORDS="search_graph|trace_path|get_code_snippet|index_repository|detect_changes|get_architecture|query_graph|ctx_execute|ctx_search|ctx_index|ctx_fetch_and_index|ctx_batch_execute"
+
+# --- Agent definition already carries the guidance ---
+# The definition's body becomes the subagent's system prompt, so a preamble
+# there reaches it as surely as one in the spawn prompt. Resolve subagent_type
+# to its .md and apply the same keyword test:
+#   name        -> <project>/.claude/agents/name.md, then <config>/agents/name.md
+#   plugin:name -> agents/name.md in an installed plugin (installed_plugins.json)
+#                  or a --plugin-dir passed to the running claude (read from the
+#                  process tree: hook input does not say which dirs were loaded).
+# A plugin dir counts only if its .claude-plugin/plugin.json name is "plugin".
+if [ -n "$SUBAGENT_TYPE" ]; then
+  _GATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then _cfg="$CLAUDE_CONFIG_DIR"
+  elif [ -d "$HOME/.config/claude-code" ]; then _cfg="$HOME/.config/claude-code"
+  else _cfg="$HOME/.claude"; fi
+  _DEF=$(GATE_TYPE="$SUBAGENT_TYPE" GATE_PROJ_AGENTS="$_GATE_DIR/../agents" GATE_CFG="$_cfg" \
+         GATE_KW="$KEYWORDS" python3 -c '
+import json, os, re, shlex, subprocess
+t, cfg = os.environ["GATE_TYPE"], os.environ["GATE_CFG"]
+ns, _, name = t.rpartition(":")
+if not name or "/" in name or ".." in name:
+    raise SystemExit
+cands = []
+if not ns:
+    cands = [os.path.join(os.environ["GATE_PROJ_AGENTS"], name + ".md"),
+             os.path.join(cfg, "agents", name + ".md")]
+else:
+    roots = []
+    try:
+        plugins = json.load(open(os.path.join(cfg, "plugins", "installed_plugins.json"))).get("plugins", {})
+        for key, entries in plugins.items():
+            if key.split("@")[0] == ns:
+                roots += [e.get("installPath", "") for e in entries if isinstance(e, dict)]
+    except Exception:
+        pass
+    pid = os.getppid()
+    for _ in range(8):                      # walk up: hook shell -> ... -> claude
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)],
+                                 capture_output=True, text=True, timeout=2).stdout.strip()
+        except Exception:
+            break
+        if not out:
+            break
+        ppid, _, cmd = out.partition(" ")
+        try:
+            argv = shlex.split(cmd)
+        except ValueError:
+            argv = cmd.split()
+        for i, a in enumerate(argv):
+            if a == "--plugin-dir" and i + 1 < len(argv):
+                roots.append(os.path.expanduser(argv[i + 1]))
+            elif a.startswith("--plugin-dir="):
+                roots.append(os.path.expanduser(a.split("=", 1)[1]))
+        try:
+            pid = int(ppid)
+        except ValueError:
+            break
+        if pid <= 1:
+            break
+    for r in roots:
+        try:
+            if json.load(open(os.path.join(r, ".claude-plugin", "plugin.json"))).get("name") != ns:
+                continue
+        except Exception:
+            continue
+        cands.append(os.path.join(r, "agents", name + ".md"))
+kw = re.compile(os.environ["GATE_KW"], re.I)
+for c in cands:
+    try:
+        if kw.search(open(c).read()):
+            print(c)
+            break
+    except OSError:
+        pass
+' 2>/dev/null)
+  if [ -n "$_DEF" ]; then
+    echo "CMM note: agent type '$SUBAGENT_TYPE' carries the CMM guidance in its definition ($_DEF)."
+    exit 0
+  fi
+fi
+
 # --- Explicit bypass marker ---
 # Add "# cmm-exempt" anywhere in the prompt to skip the gate for non-code tasks.
 if echo "$PROMPT" | grep -q "cmm-exempt"; then
@@ -85,7 +168,6 @@ if [ "$PROMPT_LEN" -lt 300 ] && ! echo "$PROMPT" | grep -qiE "$CODE_SIGNALS"; th
 fi
 
 # --- Keyword Check: CMM tool function names ---
-KEYWORDS="search_graph|trace_path|get_code_snippet|index_repository|detect_changes|get_architecture|query_graph|ctx_execute|ctx_search|ctx_index|ctx_fetch_and_index|ctx_batch_execute"
 if echo "$PROMPT" | grep -qiE "$KEYWORDS"; then
   exit 0
 fi

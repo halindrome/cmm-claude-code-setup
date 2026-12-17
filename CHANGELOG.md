@@ -25,6 +25,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 - **`make measure` now reports whether CMM and context-mode calls actually worked.** Section 10 classifies every call as ok, empty (a search found nothing), error, or blocked by a hook, per tool. Section 10b shows what the agent did next after a CMM call came back empty or errored: retried in the graph, or fell back to Read/Grep/Bash. `analyze-enforcement.py --help` now prints usage instead of crashing.
 
 ### Fixed
+- **`agent-cmm-gate` accepts an agent whose definition already carries the CMM guidance.** It used to check only the spawn prompt, so a coordinator spawning `agent-flow:ticket-implementer`, whose definition includes the preamble, was blocked anyway. In a live run that cost two spawns, because the retry then went through auto mode's input check. The gate now resolves `subagent_type` to its definition and applies the same keyword test:
+  - `name` → `.claude/agents/` in the project, then `agents/` in the config dir;
+  - `plugin:name` → an installed plugin (`installed_plugins.json`), or a `--plugin-dir` passed to the running `claude`, read from the process tree. The plugin's `plugin.json` name has to match.
 - **Purging a retired hook now also removes it from agent frontmatter.** When `agent-override-generate.sh` cannot find the VBW base agents, it skips regeneration and leaves the old `.claude/agents/*.md` in place. Those kept calling the deleted file, which failed with exit 127 on every matching tool call. `purge_deprecated_hooks` now drops those hook items, and any matcher they leave empty. Seen in two sibling installs when the enforcer was retired.
 - **Re-running `setup.sh` refreshes the `_comment` on hooks that are already registered.** Before, the merge updated only `command`, so an old description (one naming the retired enforcer, for example) stayed forever.
 - **context-mode's hooks no longer run twice when the context-mode plugin is enabled.**
