@@ -177,6 +177,44 @@ d = json.load(open(p))
 d['hooks']['PreToolUse'].append({'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'bash .claude/hooks/ctx-execute-enforcer.sh'}]})
 json.dump(d, open(p, 'w'), indent=2)
 "
+# An agent whose frontmatter still calls it (left behind when the VBW override
+# generator cannot regenerate), next to a matcher that must survive.
+mkdir -p .claude/agents
+cat > .claude/agents/my-agent.md <<'AGENT'
+---
+name: my-agent
+hooks:
+  PreToolUse:
+    - matcher: "Read"
+      hooks:
+        - type: command
+          command: "bash .claude/hooks/cmm-nudge.sh"
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: "bash .claude/hooks/ctx-execute-enforcer.sh"
+    - matcher: "WebFetch"
+      hooks:
+        - type: command
+          command: "bash .claude/hooks/ctx-execute-enforcer.sh"
+        - type: command
+          command: "bash .claude/hooks/webfetch-nudge.sh"
+---
+body mentions ctx-execute-enforcer.sh and stays
+AGENT
+# A registered hook whose description went stale.
+python3 -c "
+import json
+p = '.claude/settings.json'
+d = json.load(open(p))
+n = 0
+for groups in d['hooks'].values():
+    for g in groups:
+        for h in g.get('hooks', []):
+            if '_comment' in h: h['_comment'] = 'STALE-COMMENT'; n += 1
+assert n, 'no _comment in installed settings to go stale'
+json.dump(d, open(p, 'w'), indent=2)
+"
 echo "n" | bash "$REPO_ROOT/setup.sh" --project --yes --skip-mcp-check >/dev/null 2>&1 || {
     echo "FAIL: setup.sh --project purge run exited non-zero"
     FAIL=$((FAIL+1))
@@ -185,6 +223,14 @@ _assert "re-run deletes an old ctx-execute-enforcer.sh" test ! -e ".claude/hooks
 _assert "re-run prunes its settings.json entry" \
     python3 -c "import sys; sys.exit('ctx-execute-enforcer' in open('.claude/settings.json').read())"
 _assert "settings.json still valid JSON after purge" python3 -m json.tool .claude/settings.json
+_assert "re-run refreshes a stale _comment on a registered hook" \
+    python3 -c "import sys; sys.exit('STALE-COMMENT' in open('.claude/settings.json').read())"
+_agent_fm() { python3 -c "import sys; t=open('.claude/agents/my-agent.md').read().split('---'); sys.exit(0 if eval(sys.argv[1]) else 1)" "$1"; }
+_assert "agent frontmatter no longer calls the retired hook" _agent_fm "'ctx-execute-enforcer' not in t[1]"
+_assert "agent matcher left empty is removed" _agent_fm "'\"Bash\"' not in t[1]"
+_assert "agent's other matchers and hooks survive" \
+    _agent_fm "'cmm-nudge.sh' in t[1] and '\"WebFetch\"' in t[1] and 'webfetch-nudge.sh' in t[1]"
+_assert "agent body is untouched" _agent_fm "'ctx-execute-enforcer.sh and stays' in t[2]"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

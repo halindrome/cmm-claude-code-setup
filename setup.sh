@@ -615,6 +615,50 @@ if changed:
     print("  [ok] Pruned deprecated hook entries from " + os.path.basename(target))
 ' "$settings_file" "${hooks[*]}"
   fi
+
+  # Agent frontmatter can register the same hooks (VBW overrides do). When
+  # agent-override-generate.sh cannot find the VBW base it skips regeneration and
+  # the old agents keep calling a file deleted above: exit 127 on every matching
+  # tool call inside that agent. Drop those hook items, and a matcher left empty.
+  local agents_dir
+  agents_dir="$(dirname "$hooks_dir")/agents"
+  if [ "$DRY_RUN" = false ] && [ -d "$agents_dir" ]; then
+    python3 -c '
+import glob, os, re, sys
+stale = set(sys.argv[2].split())
+def ind(l): return len(l) - len(l.lstrip(" "))
+def item_end(L, i):
+    j = i + 1
+    while j < len(L) and (not L[j].strip() or ind(L[j]) > ind(L[i])): j += 1
+    return j
+def is_stale(l):
+    m = re.match(r"\s*command:\s*(.*)$", l)
+    if not m or not m.group(1).split(): return False
+    return os.path.basename(m.group(1).split()[-1].strip(chr(34) + chr(39))) in stale
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.md"))):
+    L = open(f).read().split("\n")
+    if not L or L[0] != "---" or "---" not in L[1:]: continue
+    end = L.index("---", 1)
+    fm, i, changed = L[1:end], 0, False
+    while i < len(fm):                      # hook items: "- type: command" + "command: ..."
+        if re.match(r"\s*- type:", fm[i]):
+            j = item_end(fm, i)
+            if any(is_stale(l) for l in fm[i:j]):
+                del fm[i:j]; changed = True; continue
+        i += 1
+    i = 0
+    while i < len(fm):                      # matcher items whose hooks list is now empty
+        if re.match(r"\s*- matcher:", fm[i]):
+            j = item_end(fm, i)
+            if any(re.match(r"\s*hooks:\s*$", l) for l in fm[i:j]) and \
+               not any(re.match(r"\s*- ", l) for l in fm[i+1:j]):
+                del fm[i:j]; changed = True; continue
+        i += 1
+    if changed:
+        open(f, "w").write("\n".join([L[0]] + fm + L[end:]))
+        print("  [ok] Pruned deprecated hook entries from agents/" + os.path.basename(f))
+' "$agents_dir" "${hooks[*]}"
+  fi
 }
 
 # scan_drift_summary — Read-only pre-scan of copy_file-managed files.
@@ -1684,6 +1728,10 @@ for hook_type, entries in new_data.get("hooks", {}).items():
                         for ex_h in existing_entry.get("hooks", []):
                             if new_h.get("command","").split("/")[-1] == ex_h.get("command","").split("/")[-1]:
                                 ex_h["command"] = new_h["command"]
+                                # Refresh our description too, or an old one
+                                # (e.g. naming a retired hook) survives forever.
+                                if "_comment" in new_h:
+                                    ex_h["_comment"] = new_h["_comment"]
                     if new_matcher and existing_entry.get("matcher", "") != new_matcher:
                         existing_entry["matcher"] = new_matcher
         elif not new_cmds.issubset(existing_cmds):
