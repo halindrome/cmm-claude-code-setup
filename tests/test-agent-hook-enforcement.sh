@@ -159,13 +159,13 @@ for entry in "${AGENT_HOOKS[@]}"; do
   [ ! -f "$AGENTS_DIR/$agent.md" ] && continue
   [ "$has_ctx" != "yes" ] && continue
 
-  # Should BLOCK: test runner
-  _assert_hook "$agent: Bash 'npm test' BLOCKED" "$FAKE_CTX_ENFORCER" 2 \
-    '{"tool_name":"Bash","tool_input":{"command":"npm test"}}'
+  # Should BLOCK: piped output (the only shape the enforcer still blocks)
+  _assert_hook "$agent: Bash 'npm test | tail' BLOCKED" "$FAKE_CTX_ENFORCER" 2 \
+    '{"tool_name":"Bash","tool_input":{"command":"npm test | tail -20"}}'
 
-  # Should BLOCK: package install
-  _assert_hook "$agent: Bash 'pip install' BLOCKED" "$FAKE_CTX_ENFORCER" 2 \
-    '{"tool_name":"Bash","tool_input":{"command":"pip install requests"}}'
+  # Should ALLOW: unpiped command, even a large-output one
+  _assert_hook "$agent: Bash 'npm test' allowed" "$FAKE_CTX_ENFORCER" 0 \
+    '{"tool_name":"Bash","tool_input":{"command":"npm test"}}'
 
   # Should ALLOW: git commit (exempt)
   _assert_hook "$agent: Bash 'git commit' allowed" "$FAKE_CTX_ENFORCER" 0 \
@@ -176,8 +176,8 @@ for entry in "${AGENT_HOOKS[@]}"; do
     '{"tool_name":"Bash","tool_input":{"command":"mkdir -p /tmp/test"}}'
 
   # Should ALLOW: ctx-exempt bypass
-  _assert_hook "$agent: Bash 'npm test # ctx-exempt' bypassed" "$FAKE_CTX_ENFORCER" 0 \
-    '{"tool_name":"Bash","tool_input":{"command":"npm test # ctx-exempt"}}'
+  _assert_hook "$agent: Bash 'npm test | tail # ctx-exempt' bypassed" "$FAKE_CTX_ENFORCER" 0 \
+    '{"tool_name":"Bash","tool_input":{"command":"npm test | tail -20 # ctx-exempt"}}'
 done
 
 # ─── Test: Agents WITHOUT ctx-execute-enforcer are not wired ─────────────

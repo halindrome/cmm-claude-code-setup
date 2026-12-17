@@ -29,11 +29,11 @@ It does, however, **conflict with this stack**, and here the gates win:
 
 | Auto mode suggests | This stack |
 |---|---|
-| read with `cat` / `sed -n` | `ctx-execute-enforcer` blocks → use `ctx_execute` (or `Read` for a small non-code file) |
+| pipe output (`cmd \| head`, `\| grep`) | `ctx-execute-enforcer` blocks → run it unpiped in `ctx_execute` and ask with `intent=` |
 | search with `grep` / `find` | `cmm-grep-nudge` blocks → use `search_code` / `search_graph` |
-| edit with `sed -i` / heredocs | allowed (exempt: no stdout), but `Edit` is still preferred for source |
+| read with `cat`, chain with `&&` / `;`, edit with `sed -i` / heredocs | allowed, but `ctx_execute` is cheaper for output you cannot size in advance, and `Edit` is still preferred for source |
 
-Two things follow. First, `sed -i` and heredocs are **not** an unhooked bypass: `ctx-execute-enforcer` and `cmm-grep-nudge` are `PreToolUse:Bash`, so every one of those commands is gated exactly like any other. Second, `Edit` remains the better tool for a source edit — it requires the exact bytes and fails loudly on a miss, whereas `perl -0pi -e 's{X}{Y}'` exits 0 whether it matched zero times or forty. That is a correctness argument, separate from context.
+Two things follow. First, none of these is an unhooked bypass: `ctx-execute-enforcer` and `cmm-grep-nudge` are `PreToolUse:Bash`, so every one of those commands is gated exactly like any other. Second, `Edit` remains the better tool for a source edit — it requires the exact bytes and fails loudly on a miss, whereas `perl -0pi -e 's{X}{Y}'` exits 0 whether it matched zero times or forty. That is a correctness argument, separate from context.
 
 So: follow the gates, don't treat the harness notice as hostile, and don't rewrite file edits into shell just because the notice suggests it.
 

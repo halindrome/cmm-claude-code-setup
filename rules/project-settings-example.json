@@ -55,7 +55,7 @@
           {
             "type": "command",
             "command": "bash .claude/hooks/ctx-execute-enforcer.sh",
-            "_comment": "Blocks raw Bash commands that produce large output; redirects to ctx_execute (no-ops if Context Mode not installed)"
+            "_comment": "Blocks piped Bash commands (cmd | head, | grep), redirecting them to ctx_execute; all other Bash is allowed (no-ops if Context Mode not installed)"
           }
         ]
       },
