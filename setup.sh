@@ -2597,6 +2597,14 @@ PASSTHROUGH
   shopt -s nullglob
   for skill_dir in "$SCRIPT_DIR/skills/"*/; do
     skill_name=$(basename "$skill_dir")
+    # A skill the project's repo commits is the repo's version: keep it, even with
+    # --force, rather than leave a diff in someone else's tracked files.
+    if [ -e ".claude/skills/${skill_name}/SKILL.md" ] \
+       && ! cmp -s "${skill_dir}SKILL.md" ".claude/skills/${skill_name}/SKILL.md" \
+       && git ls-files --error-unmatch ".claude/skills/${skill_name}/SKILL.md" >/dev/null 2>&1; then
+      echo "  [skip] ${skill_name}/SKILL.md is committed in this repo — kept the repo's version"
+      continue
+    fi
     mkdir -p ".claude/skills/${skill_name}"
     copy_file "${skill_dir}SKILL.md" ".claude/skills/${skill_name}/SKILL.md"
   done
