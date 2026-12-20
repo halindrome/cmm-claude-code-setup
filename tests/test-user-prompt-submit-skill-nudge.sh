@@ -69,6 +69,27 @@ _assert "e) malformed JSON -> silent exit 0" \
     0 "" 1 \
     "not json at all"
 
+echo "--- Test f: once per session_id ---"
+export TMPDIR; TMPDIR=$(mktemp -d); trap 'rm -rf "$TMPDIR"' EXIT
+_assert "f1) first prompt in session s1 -> nudge" \
+    0 "Invoke Skill" 0 \
+    '{"session_id":"s1","prompt":"find the parser"}'
+_assert "f2) task-notification wake-up in s1 -> silent (already nudged)" \
+    0 "" 1 \
+    '{"session_id":"s1","prompt":"<task-notification>search finished</task-notification>"}'
+_assert "f3) a different session s2 -> nudge" \
+    0 "Invoke Skill" 0 \
+    '{"session_id":"s2","prompt":"trace the call chain"}'
+_assert "f4) non-navigation prompt does not use up s3's nudge" \
+    0 "" 1 \
+    '{"session_id":"s3","prompt":"update the README"}'
+_assert "f5) ...so s3's first navigation prompt still nudges" \
+    0 "Invoke Skill" 0 \
+    '{"session_id":"s3","prompt":"where is the parser"}'
+_assert "f6) path-like session_id is not used as a file name" \
+    0 "Invoke Skill" 0 \
+    '{"session_id":"../../x","prompt":"find it"}'
+
 echo ""
 echo "=============================================="
 echo "Results: $PASS passed, $FAIL failed"
