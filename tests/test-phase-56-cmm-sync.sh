@@ -70,16 +70,16 @@ _assert "agent-override-generate.sh installed (Phase 66 arch replaces verbatim c
 # --- Body-content assertions from Plan 56-01 (cmm-rules.md upstream-behavior keywords) ---
 
 _assert "cmm-rules.md contains 'search_graph' 200-row cap note (Plan 56-01)" \
-    grep -qE 'search_graph.*200|200.*rows.*search_graph|200 rows' ".claude/rules/cmm-rules.md"
+    grep -qE 'search_graph.*200|200.*rows.*search_graph|200 rows' ".claude/skills/cmm-rules/SKILL.md"
 
 _assert "cmm-rules.md contains paging guidance ('offset' or 'query_graph')" \
-    bash -c "[ \"\$(grep -cE 'offset|query_graph' .claude/rules/cmm-rules.md)\" -ge 2 ]"
+    bash -c "[ \"\$(grep -cE 'offset|query_graph' .claude/skills/cmm-rules/SKILL.md)\" -ge 2 ]"
 
 _assert "cmm-rules.md contains search_code multi-word regex note (Plan 56-01)" \
-    grep -qE 'search_code.*regex|regex.*search_code|multi-word.*regex|auto-converts.*regex' ".claude/rules/cmm-rules.md"
+    grep -qE 'search_code.*regex|regex.*search_code|multi-word.*regex|auto-converts.*regex' ".claude/skills/cmm-rules/SKILL.md"
 
 _assert "cmm-rules.md contains list_projects /tmp visibility note (Plan 56-01)" \
-    grep -qE 'list_projects.*/tmp|/tmp.*list_projects' ".claude/rules/cmm-rules.md"
+    grep -qE 'list_projects.*/tmp|/tmp.*list_projects' ".claude/skills/cmm-rules/SKILL.md"
 
 # --- Body-content assertions from Plan 56-04 (agent annotation: list_projects /tmp note) ---
 # Phase 66: these annotations live in agents/vbw-*.md DELTA SOURCE files (cmm-delta fences).
@@ -129,7 +129,7 @@ _assert "Idempotent: agent-override-generate.sh hash unchanged on --force re-run
 # --- Content survives the second --force install ---
 
 _assert "After re-run: cmm-rules.md still contains 200-row cap note" \
-    grep -qE 'search_graph.*200|200.*rows.*search_graph|200 rows' ".claude/rules/cmm-rules.md"
+    grep -qE 'search_graph.*200|200.*rows.*search_graph|200 rows' ".claude/skills/cmm-rules/SKILL.md"
 
 _assert "After re-run: agent-override-generate.sh still registered in settings.json" \
     grep -q 'agent-override-generate' ".claude/settings.json"

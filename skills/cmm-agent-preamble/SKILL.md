@@ -1,3 +1,8 @@
+---
+name: cmm-agent-preamble
+description: "Paste-in CMM / context-mode block for subagent prompts. Use when writing a Workflow script (agent()/parallel()/pipeline() prompts), a .claude/agents/*.md definition, or any Agent spawn prompt that will navigate code."
+---
+
 # CMM / Context-Mode subagent preamble
 
 **Canonical, reusable instruction block for subagent prompts.** Paste the region

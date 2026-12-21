@@ -380,7 +380,7 @@ fi
 echo ""
 echo "=== Phase 56: cmm-rules.md upstream-behavior contract keywords ==="
 
-CMM_RULES="$PROJECT_ROOT/rules/cmm-rules.md"
+CMM_RULES="$PROJECT_ROOT/skills/cmm-rules/SKILL.md"  # full guidance; rules/ is the lean core
 
 # (a) search_graph default 200-row cap note (Plan 56-01, upstream commit 9425b99)
 _sg_cap_count=$(grep -cE 'search_graph.*200|200.*rows.*search_graph|200 rows' "$CMM_RULES" || true)

@@ -81,62 +81,62 @@ echo ""
 
 echo "--- (a) ctx-rules: ctx_search row documents project: parameter ---"
 _grep_assert "ctx-rules documents project: parameter" \
-  'project:' "rules/ctx-rules.md"
+  'project:' "skills/ctx-rules/SKILL.md"
 _grep_assert "ctx-rules documents \"global\" value form" \
-  '"global"' "rules/ctx-rules.md"
+  '"global"' "skills/ctx-rules/SKILL.md"
 _grep_assert "ctx-rules documents <absolute-path> value form" \
-  'absolute-path' "rules/ctx-rules.md"
+  'absolute-path' "skills/ctx-rules/SKILL.md"
 
 echo ""
 echo "--- (b) ctx-rules: sort: timeline and contentType documented ---"
 _grep_assert "ctx-rules mentions sort: \"timeline\"" \
-  'sort.*timeline\|timeline.*sort' "rules/ctx-rules.md"
+  'sort.*timeline\|timeline.*sort' "skills/ctx-rules/SKILL.md"
 _grep_assert "ctx-rules mentions contentType" \
-  'contentType' "rules/ctx-rules.md"
+  'contentType' "skills/ctx-rules/SKILL.md"
 
 echo ""
 echo "--- (c) cmm-rules: behavior-notes label is v0.10.8, not v0.8.1 ---"
 _grep_assert "cmm-rules label contains v0.10.8" \
-  'v0\.10\.8' "rules/cmm-rules.md"
+  'v0\.10\.8' "skills/cmm-rules/SKILL.md"
 _grep_absent "cmm-rules label does not contain stale v0.8.1" \
-  'v0\.8\.1' "rules/cmm-rules.md"
+  'v0\.8\.1' "skills/cmm-rules/SKILL.md"
 
 echo ""
 echo "--- (d) cmm-rules: trace_path qualified_name fallback documented ---"
 _grep_assert "cmm-rules documents qualified_name fallback" \
-  'qualified_name' "rules/cmm-rules.md"
+  'qualified_name' "skills/cmm-rules/SKILL.md"
 
 echo ""
 echo "--- (e) cmm-rules: LSP call-graph accuracy note present + correct language set ---"
 _grep_assert "cmm-rules mentions LSP" \
-  'LSP' "rules/cmm-rules.md"
+  'LSP' "skills/cmm-rules/SKILL.md"
 # Hybrid LSP set must match upstream v0.10.8 (README "Hybrid LSP ... and Perl";
 # internal/cbm/lsp/perl_lsp.c). CUDA, Rust and Perl are all resolved languages.
 _grep_assert "cmm-rules LSP set includes CUDA (resolved upstream)" \
-  'C/C++/CUDA' "rules/cmm-rules.md"
+  'C/C++/CUDA' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules lists Rust among LSP-resolved languages" \
-  'Kotlin, Rust' "rules/cmm-rules.md"
+  'Kotlin, Rust' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules lists Perl among LSP-resolved languages" \
-  'Rust, and \*\*Perl\*\*' "rules/cmm-rules.md"
+  'Rust, and \*\*Perl\*\*' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules treats Perl as a Hybrid LSP language, not a fallback" \
-  'Perl is a Hybrid LSP language, not a fallback language' "rules/cmm-rules.md"
+  'Perl is a Hybrid LSP language, not a fallback language' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules forbids inferring non-support from an absent language" \
-  'Never infer that a language is unsupported' "rules/cmm-rules.md"
+  'Never infer that a language is unsupported' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules warns qn_pattern noise is not absence" \
-  'name_pattern' "rules/cmm-rules.md"
+  'name_pattern' "skills/cmm-rules/SKILL.md"
 # Pin the heuristics bullet by its OWN text. This assertion previously used the
 # 'pessimistic assumption' phrase, which lives in the "never infer" bullet asserted
 # two lines above — so it duplicated that coverage and left the heuristics bullet
 # with none.
 _grep_assert "cmm-rules notes unresolved languages fall back to heuristics" \
-  'edges from heuristics' "rules/cmm-rules.md"
+  'edges from heuristics' "skills/cmm-rules/SKILL.md"
 # The cross-file caveat is the correction QA round 6 required: Perl has per-file
 # Hybrid LSP but is NOT in cbm_pxc_has_cross_lsp(). Overclaiming here is the same
 # defect as the original omission, sign-flipped, so pin both halves.
 _grep_assert "cmm-rules records that Perl lacks the cross-file LSP pass" \
-  'does not run the dedicated cross-file LSP pass' "rules/cmm-rules.md"
+  'does not run the dedicated cross-file LSP pass' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules does not tell agents to trust Perl trace_path as on Go" \
-  'confirm with .search_code.' "rules/cmm-rules.md"
+  'confirm with .search_code.' "skills/cmm-rules/SKILL.md"
 
 # (f)/(g) verify that setup.sh PROPAGATED the source rules into the install target.
 # `.claude/*` is gitignored, so on a fresh clone that directory does not exist until
@@ -156,10 +156,9 @@ for _rule in ctx-rules.md cmm-rules.md; do
   fi
 done
 
-# skills/cmm-rules/SKILL.md is a deliberately CONDENSED variant of rules/cmm-rules.md,
-# so a diff guard would be the wrong instrument. But setup.sh installs it verbatim to
-# both scopes, and nothing else pins its content — so a correction made in the rules
-# could ship stale here forever. Pin the claims that matter, phrase-level.
+# skills/cmm-rules/SKILL.md carries the full guidance; rules/cmm-rules.md is only the
+# always-loaded core. setup.sh installs the skill verbatim to both scopes. Pin the
+# claims that matter, phrase-level.
 echo ""
 echo "--- cmm-rules SKILL.md carries the same Perl claims as the rules ---"
 _grep_assert "SKILL.md lists Perl among LSP-resolved languages" \
@@ -171,7 +170,7 @@ _grep_absent "SKILL.md does not claim Perl trace_path is as trustworthy as Go" \
 _grep_assert "SKILL.md forbids inferring non-support from an absent language" \
   'Never infer that a language is unsupported' "skills/cmm-rules/SKILL.md"
 _grep_assert "SKILL.md states hooks DO fire inside subagents" \
-  'do\*\* fire for tool calls made inside a subagent' "skills/cmm-rules/SKILL.md"
+  'do\*\* fire inside subagents' "skills/cmm-rules/SKILL.md"
 _grep_assert "SKILL.md scopes the bypass to the Agent spawn gate" \
   'agent-cmm-gate.sh' "skills/cmm-rules/SKILL.md"
 _grep_absent "SKILL.md no longer cites the disproven #34692 claim" \
@@ -180,11 +179,11 @@ _grep_absent "SKILL.md no longer cites the disproven #34692 claim" \
 echo ""
 echo "--- pre-existing notes still retained in cmm-rules ---"
 _grep_assert "cmm-rules retains 200-row cap note" \
-  '200' "rules/cmm-rules.md"
+  '200' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules retains search_code regex note" \
-  'foo\.\*bar\|regex\|multi-word' "rules/cmm-rules.md"
+  'foo\.\*bar\|regex\|multi-word' "skills/cmm-rules/SKILL.md"
 _grep_assert "cmm-rules retains list_projects /tmp note" \
-  '/tmp/' "rules/cmm-rules.md"
+  '/tmp/' "skills/cmm-rules/SKILL.md"
 
 echo ""
 echo "--- CHECKSUMS.sha256 verifies all entries ---"

@@ -91,6 +91,28 @@ DEPRECATED_HOOKS=(
   "ctx-execute-enforcer.sh"  # retired 2026-12-17, see docs/retired-hooks.md
 )
 
+# Rule files this stack used to ship. A rule loads into every session, so a stale
+# copy keeps costing tokens after the content moved. Removed from the global and
+# project rules/ dirs on every install, except a project copy tracked in git.
+RETIRED_RULES=(
+  "cmm-agent-preamble.md"  # now skills/cmm-agent-preamble (on demand)
+)
+
+# purge_retired_rules <rules_dir> — delete RETIRED_RULES from <rules_dir>.
+purge_retired_rules() {
+  local dir="$1" r
+  for r in "${RETIRED_RULES[@]}"; do
+    [ -f "$dir/$r" ] || continue
+    if git ls-files --error-unmatch -- "$dir/$r" >/dev/null 2>&1; then
+      echo "  [info] $dir/$r is retired but tracked in git — kept"
+    elif [ "$DRY_RUN" = true ]; then
+      echo "  [DRY RUN] Would remove retired rule $dir/$r"
+    else
+      rm -f "$dir/$r" && echo "  [ok] Removed retired rule $dir/$r"
+    fi
+  done
+}
+
 # ---------------------------------------------------------------------------
 # Tool allowlist — single source of truth (used by detect_cmm_tools_allowed and
 # install_allowlist for both writing and merged-scope detection).
@@ -302,6 +324,9 @@ uninstall_stack() {
   local r
   for r in "$SCRIPT_DIR"/rules/*; do
     [ -e "$r" ] && _rm_move "rules/$(basename "$r")"
+  done
+  for r in "${RETIRED_RULES[@]}"; do
+    [ -e "$base/rules/$r" ] && _rm_move "rules/$r"
   done
   [ "$DRY_RUN" = true ] || rmdir "$base/rules" 2>/dev/null || true
 
@@ -2056,6 +2081,7 @@ install_global() {
     copy_file "$file" "${config_dir}/rules/$(basename "$file")"
   done
   shopt -u nullglob
+  purge_retired_rules "${config_dir}/rules"
 
   # Install skills (global skills available to all subagents via skills: frontmatter)
   shopt -s nullglob
@@ -2592,6 +2618,7 @@ PASSTHROUGH
     copy_file "$file" ".claude/rules/$(basename "$file")"
   done
   shopt -u nullglob
+  purge_retired_rules ".claude/rules"
 
   # Install skills (project skills available to subagents via skills: frontmatter)
   shopt -s nullglob

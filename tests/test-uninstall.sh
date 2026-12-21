@@ -39,6 +39,7 @@ _seed_project() {
   echo '#!/bin/bash' > "$root/.claude/hooks/lib/project-root.sh"
   echo '#!/bin/bash' > "$root/.claude/hooks/my-custom-hook.sh"   # user hook — must survive
   echo ctx  > "$root/.claude/rules/ctx-rules.md"
+  echo old  > "$root/.claude/rules/cmm-agent-preamble.md"        # retired rule from an older install
   echo skill > "$root/.claude/skills/cmm-rules/SKILL.md"
   echo user  > "$root/.claude/skills/my-skill/SKILL.md"          # must survive
   local ag
@@ -64,6 +65,7 @@ _chk "vbw generated override removed"     '[ ! -f "$T1/.claude/agents/vbw-dev.md
 _chk "vbw delta removed"                 '[ ! -f "$T1/.claude/agents-delta/vbw-dev.md" ]'
 _chk "user agent preserved"              '[ -f "$T1/.claude/agents/my-agent.md" ]'
 _chk "our skill removed"                 '[ ! -f "$T1/.claude/skills/cmm-rules/SKILL.md" ]'
+_chk "retired preamble rule removed"     '[ ! -f "$T1/.claude/rules/cmm-agent-preamble.md" ]'
 _chk "user skill preserved"              '[ -f "$T1/.claude/skills/my-skill/SKILL.md" ]'
 _chk "metrics tool removed"              '[ ! -f "$T1/.claude/tools/analyze-gate-blocks.py" ]'
 _chk "backup dir created"                'ls -d "$T1"/.claude/.cmm-setup-uninstall-* >/dev/null 2>&1'

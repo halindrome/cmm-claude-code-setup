@@ -17,6 +17,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
   `docs/retired-hooks.md` records the last versions and how to restore them.
 
 ### Changed
+- **The always-loaded rules are now a short core; the full guidance moved to the on-demand skills.** Rules load into every session, and `cmm-rules.md`, `ctx-rules.md` and `cmm-agent-preamble.md` added about 31 KB (about 8k tokens) to each one, mostly repeating the skills.
+  - `rules/cmm-rules.md` and `rules/ctx-rules.md` keep the tool table, the calling gotchas (`project=`, `pattern=`, `direction=`), the ctx retrieval protocol and the zsh warning. Each one points at its skill.
+  - `skills/cmm-rules` and `skills/ctx-rules` now carry the full text, rationale included.
+  - The subagent preamble is now the skill `cmm-agent-preamble`. `agent-cmm-gate` reads it from `skills/`, and `setup.sh` removes old `rules/cmm-agent-preamble.md` copies from the global and project installs, but keeps a copy the repo tracks in git.
 - **`ctx-payload-guard` now allows a `| head` / `| tail` pipe inside a ctx payload and adds a one-line note instead of blocking.** Over 45 days the pipe block cost 2,598 extra turns, about 471M context tokens (97% of them cache reads) and about 2.7 hours, to prevent re-runs worth about 11M tokens. Redirecting stdout to a file is still blocked, because nothing gets captured. The allows are counted as `ctx_payload_note`.
 - **`ctx-rules`:** the truncation rule now reads "Avoid" instead of "Never" and gives the measured reason.
 
