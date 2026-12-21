@@ -88,6 +88,7 @@ DEPRECATED_HOOKS=(
   "context-mode-event-logger.sh"
   "context-mode-pre-compact.sh"
   "ctx-annotate-nudge.sh"
+  "ctx-execute-enforcer.sh"  # retired 2026-12-17, see docs/retired-hooks.md
 )
 
 # ---------------------------------------------------------------------------
@@ -613,6 +614,50 @@ if changed:
     os.replace(tmp, target)
     print("  [ok] Pruned deprecated hook entries from " + os.path.basename(target))
 ' "$settings_file" "${hooks[*]}"
+  fi
+
+  # Agent frontmatter can register the same hooks (VBW overrides do). When
+  # agent-override-generate.sh cannot find the VBW base it skips regeneration and
+  # the old agents keep calling a file deleted above: exit 127 on every matching
+  # tool call inside that agent. Drop those hook items, and a matcher left empty.
+  local agents_dir
+  agents_dir="$(dirname "$hooks_dir")/agents"
+  if [ "$DRY_RUN" = false ] && [ -d "$agents_dir" ]; then
+    python3 -c '
+import glob, os, re, sys
+stale = set(sys.argv[2].split())
+def ind(l): return len(l) - len(l.lstrip(" "))
+def item_end(L, i):
+    j = i + 1
+    while j < len(L) and (not L[j].strip() or ind(L[j]) > ind(L[i])): j += 1
+    return j
+def is_stale(l):
+    m = re.match(r"\s*command:\s*(.*)$", l)
+    if not m or not m.group(1).split(): return False
+    return os.path.basename(m.group(1).split()[-1].strip(chr(34) + chr(39))) in stale
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.md"))):
+    L = open(f).read().split("\n")
+    if not L or L[0] != "---" or "---" not in L[1:]: continue
+    end = L.index("---", 1)
+    fm, i, changed = L[1:end], 0, False
+    while i < len(fm):                      # hook items: "- type: command" + "command: ..."
+        if re.match(r"\s*- type:", fm[i]):
+            j = item_end(fm, i)
+            if any(is_stale(l) for l in fm[i:j]):
+                del fm[i:j]; changed = True; continue
+        i += 1
+    i = 0
+    while i < len(fm):                      # matcher items whose hooks list is now empty
+        if re.match(r"\s*- matcher:", fm[i]):
+            j = item_end(fm, i)
+            if any(re.match(r"\s*hooks:\s*$", l) for l in fm[i:j]) and \
+               not any(re.match(r"\s*- ", l) for l in fm[i+1:j]):
+                del fm[i:j]; changed = True; continue
+        i += 1
+    if changed:
+        open(f, "w").write("\n".join([L[0]] + fm + L[end:]))
+        print("  [ok] Pruned deprecated hook entries from agents/" + os.path.basename(f))
+' "$agents_dir" "${hooks[*]}"
   fi
 }
 
@@ -1683,6 +1728,10 @@ for hook_type, entries in new_data.get("hooks", {}).items():
                         for ex_h in existing_entry.get("hooks", []):
                             if new_h.get("command","").split("/")[-1] == ex_h.get("command","").split("/")[-1]:
                                 ex_h["command"] = new_h["command"]
+                                # Refresh our description too, or an old one
+                                # (e.g. naming a retired hook) survives forever.
+                                if "_comment" in new_h:
+                                    ex_h["_comment"] = new_h["_comment"]
                     if new_matcher and existing_entry.get("matcher", "") != new_matcher:
                         existing_entry["matcher"] = new_matcher
         elif not new_cmds.issubset(existing_cmds):
@@ -2281,14 +2330,14 @@ install_project() {
   #   subagent-cmm-startup.sh — SubagentStart advisory hook (injects CMM state into all subagents via additionalContext)
   #   grep-cmm-gate.sh — PreToolUse:Grep hard-block for source-code search in indexed repos (phase 46)
   #   ctx-execute-cmm-nudge.sh — PreToolUse:mcp__plugin_context-mode_context-mode__ctx_execute|mcp__context-mode__ctx_execute hard-block for grep-laundered code search (phase 46)
-  #   ctx-execute-enforcer.sh — PreToolUse:Bash hard-block routing large-output Bash through ctx_execute.
-  #     Source: hooks/project/ctx-execute-enforcer.sh. Wired into VBW agent frontmatter
-  #     (vbw-debugger / vbw-lead / vbw-dev / vbw-qa / vbw-docs) as
-  #     "bash .claude/hooks/ctx-execute-enforcer.sh"; the wildcard loop below copies it
-  #     and set_executable runs against it — no dedicated copy_file branch needed.
+  #   (ctx-execute-enforcer.sh, the PreToolUse:Bash gate, was retired 2026-12-17 and is purged
+  #     via DEPRECATED_HOOKS; see docs/retired-hooks.md.)
+  #   ctx-default-intent.sh — PreToolUse on ctx_execute, never blocks: gives a shell payload with no
+  #     intent= a default one via updatedInput, so large output returns in search mode.
   #   index-root-gate.sh — PreToolUse:mcp__codebase-memory-mcp__index_repository hard-block for subtree indexing in monorepos (phase 65)
   #   ctx-payload-guard.sh — PreToolUse on all three ctx execution tools (both name forms):
-  #     hard-blocks output truncation inside ctx payloads (cmd | head/tail, stdout > file).
+  #     hard-blocks stdout redirected to a file inside ctx payloads; a cmd | head/tail pipe is
+  #     allowed with a one-line note (blocking it cost more turns than it saved).
   #     Deliberately separate from ctx-execute-cmm-nudge.sh, whose parser fails OPEN on pipes
   #     by design; this one must fire ON them. No bypass marker.
   #   ctx-shell-compat.sh — PreToolUse on the same six ctx tool names, ADVISORY (never blocks):
@@ -2548,6 +2597,14 @@ PASSTHROUGH
   shopt -s nullglob
   for skill_dir in "$SCRIPT_DIR/skills/"*/; do
     skill_name=$(basename "$skill_dir")
+    # A skill the project's repo commits is the repo's version: keep it, even with
+    # --force, rather than leave a diff in someone else's tracked files.
+    if [ -e ".claude/skills/${skill_name}/SKILL.md" ] \
+       && ! cmp -s "${skill_dir}SKILL.md" ".claude/skills/${skill_name}/SKILL.md" \
+       && git ls-files --error-unmatch ".claude/skills/${skill_name}/SKILL.md" >/dev/null 2>&1; then
+      echo "  [skip] ${skill_name}/SKILL.md is committed in this repo — kept the repo's version"
+      continue
+    fi
     mkdir -p ".claude/skills/${skill_name}"
     copy_file "${skill_dir}SKILL.md" ".claude/skills/${skill_name}/SKILL.md"
   done

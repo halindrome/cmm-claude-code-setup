@@ -7,6 +7,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 HOOK="$SCRIPT_DIR/../hooks/project/agent-cmm-gate.sh"
 
+# Hermetic: the gate now looks up agent definitions in the config dir, and a real
+# agents/dev.md there would decide Test 1.
+SCRATCH=$(mktemp -d -t cmm-agent-gate-XXXXXX)
+trap 'rm -rf "$SCRATCH"' EXIT
+export CLAUDE_CONFIG_DIR="$SCRATCH/cfg"
+mkdir -p "$CLAUDE_CONFIG_DIR"
+export CMM_AGENT_GATE_WAIT_SECS=0
+
 PASS=0; FAIL=0
 _assert_exit() {
     local label="$1" expected="$2" json="$3"
@@ -81,6 +89,60 @@ _assert_exit "Test 13: claude-code-guide exempt" 0 \
 echo "--- Test 14: cmm-exempt marker -> allowed regardless (exit 0) ---"
 _assert_exit "Test 14: cmm-exempt marker bypasses gate" 0 \
     '{"tool_name":"Agent","tool_input":{"subagent_type":"dev","prompt":"Help me write a function to process the file class method # cmm-exempt"}}'
+
+# --- Agent definition carries the preamble (the spawn prompt need not) ---
+PROJ="$SCRATCH/proj"; mkdir -p "$PROJ/.claude/hooks" "$PROJ/.claude/agents" "$CLAUDE_CONFIG_DIR/agents"
+cp "$HOOK" "$PROJ/.claude/hooks/agent-cmm-gate.sh"
+cp -R "$SCRIPT_DIR/../hooks/project/lib" "$PROJ/.claude/hooks/lib" 2>/dev/null || true
+PHOOK="$PROJ/.claude/hooks/agent-cmm-gate.sh"
+GUIDED='---\nname: %s\n---\nUse search_graph and get_code_snippet, never grep.\n'
+BARE='---\nname: %s\n---\nRead the files you need.\n'
+printf -- "$GUIDED" impl > "$PROJ/.claude/agents/impl.md"
+printf -- "$BARE" plain > "$PROJ/.claude/agents/plain.md"
+printf -- "$GUIDED" gimpl > "$CLAUDE_CONFIG_DIR/agents/gimpl.md"
+printf -- '---\nname: %s\ntools: Read, mcp__codebase-memory-mcp__search_graph\n---\nRead the files you need.\n' \
+    granted > "$PROJ/.claude/agents/granted.md"
+mkplugin() {  # dir, plugin name, agent name
+    mkdir -p "$1/.claude-plugin" "$1/agents"
+    printf '{"name":"%s"}' "$2" > "$1/.claude-plugin/plugin.json"
+    printf -- "$GUIDED" "$3" > "$1/agents/$3.md"
+}
+mkplugin "$SCRATCH/inst" flowx impl
+mkplugin "$SCRATCH/other" notflowy impl
+mkplugin "$SCRATCH/dirplug" dirflow impl
+mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
+printf '{"version":2,"plugins":{"flowx@mkt":[{"installPath":"%s"}],"flowy@mkt":[{"installPath":"%s"}]}}' \
+    "$SCRATCH/inst" "$SCRATCH/other" > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+
+CODE_PROMPT="Implement the fix in the function in this file and refactor the class method in the module"
+_def() {  # label, expected, subagent_type
+    local actual=0
+    printf '{"tool_name":"Agent","tool_input":{"subagent_type":"%s","prompt":"%s"}}' "$3" "$CODE_PROMPT" \
+        | bash "$PHOOK" >/dev/null 2>&1 || actual=$?
+    if [ "$actual" -eq "$2" ]; then echo "PASS: $1"; PASS=$((PASS+1))
+    else echo "FAIL: $1 (expected exit $2, got $actual)"; FAIL=$((FAIL+1)); fi
+}
+echo "--- Test 15-21: preamble in the agent definition ---"
+_def "Test 15: project agent definition with CMM guidance allowed" 0 impl
+_def "Test 16: project agent definition without guidance still blocked" 2 plain
+_def "Test 17: global agent definition with CMM guidance allowed" 0 gimpl
+_def "Test 18: installed plugin agent definition allowed" 0 flowx:impl
+_def "Test 19: plugin.json name must match the prefix" 2 flowy:impl
+_def "Test 20: unknown agent type still blocked" 2 nosuch:impl
+_def "Test 21: path traversal in the type is not followed" 2 "flowx:../agents/impl"
+_def "Test 21b: CMM tool grant in frontmatter only is not guidance" 2 granted
+
+# --plugin-dir is read from the process tree. The wrapping shell keeps it in its argv.
+actual=0
+printf '{"tool_name":"Agent","tool_input":{"subagent_type":"dirflow:impl","prompt":"%s"}}' "$CODE_PROMPT" \
+    | bash -c 'bash "$0" >/dev/null 2>&1; exit $?' "$PHOOK" --plugin-dir "$SCRATCH/dirplug" || actual=$?
+if [ "$actual" -eq 0 ]; then echo "PASS: Test 22: --plugin-dir agent definition allowed"; PASS=$((PASS+1))
+else echo "FAIL: Test 22: --plugin-dir agent definition allowed (got $actual)"; FAIL=$((FAIL+1)); fi
+actual=0
+printf '{"tool_name":"Agent","tool_input":{"subagent_type":"dirflow:impl","prompt":"%s"}}' "$CODE_PROMPT" \
+    | bash "$PHOOK" >/dev/null 2>&1 || actual=$?
+if [ "$actual" -eq 2 ]; then echo "PASS: Test 23: same type without --plugin-dir blocked"; PASS=$((PASS+1))
+else echo "FAIL: Test 23: same type without --plugin-dir blocked (got $actual)"; FAIL=$((FAIL+1)); fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

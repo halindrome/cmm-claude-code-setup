@@ -1,8 +1,9 @@
 #!/bin/bash
 # test-ctx-payload-guard.sh — Tests for hooks/project/ctx-payload-guard.sh.
-# The hook blocks output truncation inside Context Mode payloads: piping stdout
-# into head/tail, and redirecting stdout to a file. Both discard bytes before
-# ctx_* can index them.
+# The hook blocks stdout redirected to a file inside Context Mode payloads
+# (nothing is captured). A pipe into head/tail is allowed with a one-line
+# additionalContext note (2026-12-17: the block cost more turns than it saved).
+# A payload with BOTH must still block: the redirect wins.
 #
 # The PASS cases here are the load-bearing half. An over-firing gate is worse
 # than no gate: measured redirect behaviour shows agents pivot back to raw tools
@@ -46,15 +47,31 @@ print(json.dumps({"tool_name": sys.argv[1], "tool_input": {"commands": cmds}}))
 ' "$tool" "$@"
 }
 
-_run() { printf '%s' "$1" | bash "$HOOK" 2>/tmp/ctxpg-err.$$; echo "$?"; }
+_run() { printf '%s' "$1" | bash "$HOOK" >/tmp/ctxpg-out.$$ 2>/tmp/ctxpg-err.$$; echo "$?"; }
 
 _blocks() { # _blocks <label> <json>
   local rc; rc=$(_run "$2")
   if [ "$rc" -eq 2 ]; then pass "$1"; else fail "$1 (expected exit 2, got $rc)"; fi
 }
+# A clean allow: exit 0 AND no output. A truncating pipe also exits 0 but prints
+# a note, so requiring empty stdout keeps these cases able to catch a false positive.
 _allows() { # _allows <label> <json>
   local rc; rc=$(_run "$2")
-  if [ "$rc" -eq 0 ]; then pass "$1"; else fail "$1 (expected exit 0, got $rc)"; fi
+  if [ "$rc" -eq 0 ] && [ ! -s "/tmp/ctxpg-out.$$" ]; then pass "$1"
+  else fail "$1 (expected clean exit 0, got rc=$rc stdout=$(cat /tmp/ctxpg-out.$$))"; fi
+}
+# Allowed with a note: exit 0 and stdout is a PreToolUse additionalContext JSON
+# naming the offending token.
+_notes() { # _notes <label> <json> <token>
+  local rc; rc=$(_run "$2")
+  if [ "$rc" -eq 0 ] && python3 -c '
+import json, sys
+o = json.load(open(sys.argv[1]))["hookSpecificOutput"]
+assert o["hookEventName"] == "PreToolUse"
+assert "permissionDecision" not in o
+assert sys.argv[2] in o["additionalContext"]
+' "/tmp/ctxpg-out.$$" "$3" 2>/dev/null; then pass "$1"
+  else fail "$1 (expected exit 0 + note naming '$3', got rc=$rc stdout=$(cat /tmp/ctxpg-out.$$))"; fi
 }
 _stderr_has() { # _stderr_has <label> <json> <substring>
   _run "$2" >/dev/null
@@ -87,7 +104,7 @@ _suggest_lacks() { # _suggest_lacks <label> <json> <substring>
     pass "$1"
   fi
 }
-trap 'rm -f /tmp/ctxpg-err.$$' EXIT
+trap 'rm -f /tmp/ctxpg-err.$$ /tmp/ctxpg-out.$$' EXIT
 
 echo ""
 echo "=== ctx-payload-guard ==="
@@ -96,13 +113,27 @@ echo "--- hook exists and is executable-ready ---"
 if [ -f "$HOOK" ]; then pass "hook present"; else fail "hook missing"; exit 1; fi
 
 echo ""
-echo "--- BLOCK: pipe-to-truncate, across all tools and both name forms ---"
+echo "--- NOTE: pipe-to-truncate is allowed with a note, all tools and both name forms ---"
 for t in "$PLUGIN" "$LEGACY" "$PFILE"; do
-  _blocks "blocks '| head -20' on ${t##*__}" "$(_json "$t" shell 'orb list 2>&1 | head -20')"
+  _notes "notes '| head -20' on ${t##*__}" "$(_json "$t" shell 'orb list 2>&1 | head -20')" '| head -20'
 done
-_blocks "blocks '| tail -50'"        "$(_json "$PLUGIN" shell 'cmd | tail -50')"
-_blocks "blocks '| head -c 2000'"    "$(_json "$PLUGIN" shell 'cmd | head -c 2000')"
-_blocks "blocks top-N derivation"    "$(_json "$PLUGIN" shell 'find . | sort | uniq -c | sort -rn | head -20')"
+_notes "notes '| tail -50'"        "$(_json "$PLUGIN" shell 'cmd | tail -50')" '| tail -50'
+_notes "notes '| head -c 2000'"    "$(_json "$PLUGIN" shell 'cmd | head -c 2000')" '| head -c 2000'
+_notes "notes top-N derivation"    "$(_json "$PLUGIN" shell 'find . | sort | uniq -c | sort -rn | head -20')" '| head -20'
+_notes "batch pipe gets the note"  "$(_batch "$PBATCH" 'git status' 'cmd | tail -50')" '| tail -50'
+_notes "legacy batch pipe gets the note" "$(_batch "$LBATCH" 'cmd | head -5')" '| head -5'
+
+echo ""
+echo "--- BLOCK: a redirect wins over a pipe in the same payload (regression) ---"
+# The pipe note must not let a stdout redirect through: adding `| head` to a
+# payload once downgraded its redirect to a note.
+_blocks "pipe and redirect on one line"   "$(_json "$PLUGIN" shell 'big | head -5 > o.log && echo done')"
+_blocks "pipe line before a redirect line" "$(_json "$PLUGIN" shell 'a | head -5
+cmd > out.log')"
+_blocks "redirect line before a pipe line" "$(_json "$PLUGIN" shell 'cmd > out.log
+a | head -5')"
+_blocks "batch: pipe in commands[0], redirect in commands[1]" \
+  "$(_batch "$PBATCH" 'a | head -5' 'cmd > out.log')"
 
 echo ""
 echo "--- BLOCK: stdout redirected to a file (fd 1 only) ---"
@@ -114,14 +145,14 @@ _blocks "blocks '&> everything.log'" "$(_json "$PLUGIN" shell 'cmd &> everything
 
 echo ""
 echo "--- BLOCK: batch names the offending entry ---"
-_blocks "blocks when any commands[] entry truncates" \
-  "$(_batch "$PBATCH" 'git status' 'cmd | tail -50')"
+_blocks "blocks when any commands[] entry redirects" \
+  "$(_batch "$PBATCH" 'git status' 'cmd > out.log')"
 _stderr_has "batch block names commands[1]" \
-  "$(_batch "$PBATCH" 'git status' 'cmd | tail -50')" "commands[1]"
+  "$(_batch "$PBATCH" 'git status' 'cmd > out.log')" "commands[1]"
 _stderr_has "batch block offers queries= not intent=" \
-  "$(_batch "$PBATCH" 'git status' 'cmd | tail -50')" "queries="
+  "$(_batch "$PBATCH" 'git status' 'cmd > out.log')" "queries="
 _blocks "blocks batch on legacy name form" \
-  "$(_batch "$LBATCH" 'cmd | head -5')"
+  "$(_batch "$LBATCH" 'cmd > out.log')"
 
 echo ""
 echo "--- PASS: stream splitting is never an anti-pattern ---"
@@ -155,8 +186,8 @@ echo "--- a here-STRING must not be mistaken for a here-DOC ---"
 # `<<< word` matched the heredoc pattern, took the word as a terminator, and
 # blanked every following line until one equalled it -- scrubbing away real
 # truncations later in a multi-line payload. Fail-open, so it hid blocks.
-_blocks "truncation after a here-string is still caught" \
-  "$(_json "$PLUGIN" shell "$(printf 'read -ra a <<< x\ncmd | head -5')")"
+_notes "truncation after a here-string is still caught" \
+  "$(_json "$PLUGIN" shell "$(printf 'read -ra a <<< x\ncmd | head -5')")" '| head -5'
 _blocks "redirect on a here-string line is still caught" \
   "$(_json "$PLUGIN" shell 'cmd <<< x > out.log')"
 
@@ -201,8 +232,8 @@ _allows "escaped quote around a pipe-looking string" \
   "$(_json "$PLUGIN" shell 'curl -d "{\"cmd\":\"x | head -5\"}" https://example.test/api')"
 # Single quotes take no escapes in shell: inside '...' a backslash is literal, so
 # the span still ends at the next quote and a real truncation after it is caught.
-_blocks "backslash in single quotes does not swallow a later truncation" \
-  "$(_json "$PLUGIN" shell "grep 'a\\' src/ | head -5")"
+_notes "backslash in single quotes does not swallow a later truncation" \
+  "$(_json "$PLUGIN" shell "grep 'a\\' src/ | head -5")" '| head -5'
 
 echo ""
 echo "--- the suggestion strips EVERY truncation, not just the first (F-05) ---"
@@ -211,9 +242,7 @@ echo "--- the suggestion strips EVERY truncation, not just the first (F-05) ---"
 # exists to close, rebuilt inside the hook.
 _M2="$(_json "$PLUGIN" shell 'a | head -5
 b | tail -3')"
-_blocks "blocks a two-truncation payload" "$_M2"
-_suggest_lacks "suggestion drops the SECOND pipe truncation too" "$_M2" '| tail -3'
-_suggest_lacks "suggestion drops the first pipe truncation"      "$_M2" '| head -5'
+_notes "a two-truncation payload gets the note" "$_M2" '| head -5'
 _R2="$(_json "$PLUGIN" shell 'cmd1 > out1.log
 cmd2 > out2.log')"
 _blocks "blocks a two-redirect payload" "$_R2"
@@ -244,12 +273,12 @@ _QH="$(_json "$PLUGIN" shell "cat > fixture.txt <<'EOF'
 some fixture content
 EOF
 make test | head -5")"
-_blocks "truncation after a quoted-terminator heredoc is still caught" "$_QH"
+_notes "truncation after a quoted-terminator heredoc is still caught" "$_QH" '| head -5'
 _QH2="$(_json "$PLUGIN" shell 'cat > fixture.txt <<"EOF"
 content
 EOF
 make test | tail -3')"
-_blocks "truncation after a double-quoted terminator is caught" "$_QH2"
+_notes "truncation after a double-quoted terminator is caught" "$_QH2" '| tail -3'
 
 echo ""
 echo "--- a shell comment is prose, not a pipeline ---"
@@ -266,8 +295,8 @@ _allows "allows a shebang line" "$(_json "$PLUGIN" shell '#!/bin/bash
 git status')"
 # But `$#` is a positional-count expansion, not a comment, and a real
 # truncation on another line is still caught.
-_blocks "'\$#' does not start a comment" \
-  "$(_json "$PLUGIN" shell 'echo $# ; cmd | head -5')"
+_notes "'\$#' does not start a comment" \
+  "$(_json "$PLUGIN" shell 'echo $# ; cmd | head -5')" '| head -5'
 _blocks "real redirect below a comment still blocks" \
   "$(_json "$PLUGIN" shell 'git log
 # note > here
@@ -308,7 +337,7 @@ _allows "allows malformed JSON"        'not-json-at-all'
 # measured calls omit the key. Treating absent as non-shell would blind the gate
 # on a fifth of all traffic.
 _blocks "treats a missing language key as shell" \
-  '{"tool_name":"'"$PLUGIN"'","tool_input":{"code":"cmd | head -5"}}'
+  '{"tool_name":"'"$PLUGIN"'","tool_input":{"code":"cmd > out.log"}}'
 if printf '' | bash "$HOOK" >/dev/null 2>&1; then
   pass "allows empty stdin"
 else
@@ -320,59 +349,45 @@ echo "--- no escape hatch ---"
 # Removed 2026-10-08: agents learned `# ctx-truncate-ok` from the block message and
 # then tagged nearly every truncation (704 bypasses vs ~338 blocks in 14 days).
 # Sessions that already learned it must now be blocked, not waved through.
-_blocks "'# ctx-truncate-ok' no longer bypasses" \
-  "$(_json "$PLUGIN" shell 'cmd | head -20  # ctx-truncate-ok')"
+_notes "'# ctx-truncate-ok' changes nothing on a pipe (still noted)" \
+  "$(_json "$PLUGIN" shell 'cmd | head -20  # ctx-truncate-ok')" '| head -20'
 _blocks "'# ctx-truncate-ok' no longer bypasses a redirect" \
   "$(_json "$PLUGIN" shell 'cmd > out.log  # ctx-truncate-ok')"
 _blocks "'# ctx-truncate-ok' no longer bypasses inside a batch" \
-  "$(_batch "$PBATCH" 'a | head -5  # ctx-truncate-ok')"
-# `# ctx-exempt` is ctx-execute-enforcer's operator-only key, matched there as a
-# bare substring anywhere in a command; honouring it here would hand agents the
-# master key to that hook's blocks.
+  "$(_batch "$PBATCH" 'a > out.log  # ctx-truncate-ok')"
+# `# ctx-exempt` was the retired ctx-execute-enforcer's operator key; it must
+# not become a bypass for this guard's redirect block.
 _blocks "'# ctx-exempt' does NOT bypass this guard" \
-  "$(_json "$PLUGIN" shell 'ls -la /usr/bin | head -5 # ctx-exempt')"
+  "$(_json "$PLUGIN" shell 'ls -la /usr/bin > o.log # ctx-exempt')"
 # An unpaired quote inside an earlier COMMENT must not hide a later truncation:
 # the main scan drops comments before it sees the quote.
-_blocks "apostrophe in an earlier comment does not hide a truncation" \
+_notes "apostrophe in an earlier comment does not hide a truncation" \
   "$(_json "$PLUGIN" shell "# don't truncate
-make | head -5")"
-# The positional case intent= cannot answer ("the last N lines") has a spelling
-# that keeps stdout flowing; the tail block names it, and it must pass.
+make | head -5")" '| head -5'
+# Keeping stdout flowing and tailing the copy is a clean allow, with no note.
 _allows "tee then tail the copy is allowed" \
   "$(_json "$PLUGIN" shell 'make test 2>&1 | tee run.log; tail -n 3 run.log')"
-_stderr_has   "tail block names the tee-then-tail spelling" \
-  "$(_json "$PLUGIN" shell 'make test | tail -1')" 'tee run.log; tail -n 3 run.log'
-_stderr_lacks "head block does not carry the tail hint" \
-  "$(_json "$PLUGIN" shell 'make test | head -5')" 'tee run.log'
 
 echo ""
 echo "--- block message names the concrete replacement ---"
 # Measured: gates naming a specific replacement convert at 36-50%; gates naming
 # none convert at ~0% and send 90-95% of blocks straight back to raw tools.
-J="$(_json "$PLUGIN" shell 'orb list 2>&1 | head -20')"
-_stderr_has   "message echoes the stripped command" "$J" 'orb list 2>&1'
-# The first line names the offending token on purpose ("BLOCKED -- `| head -20`").
-# What must be clean is the REPLACE WITH line: if the suggested call still carries
-# the truncation, the agent pastes it back and is blocked again -- which is the
-# exact laundering loop ctx-execute-enforcer currently creates.
-_run "$J" >/dev/null
-if grep -F 'ctx_execute(' "/tmp/ctxpg-err.$$" | grep -qF '| head'; then
-  fail "REPLACE WITH line still carries the truncation"
-else
-  pass "REPLACE WITH line is free of the truncation"
-fi
-_stderr_has   "message offers intent="              "$J" 'intent='
+JR="$(_json "$PLUGIN" shell 'orb list > out.log')"
+_stderr_has   "message echoes the stripped command" "$JR" 'orb list'
+_suggest_lacks "REPLACE WITH drops the redirect"   "$JR" '> out.log'
+_stderr_has   "message offers intent="              "$JR" 'intent='
 # Advertising a bypass taught it -- 702/704 marked payloads followed a block in
 # the same transcript. There is no bypass now; keep the messages from naming one.
-_stderr_lacks "message does NOT advertise a bypass" "$J" 'ctx-truncate-ok'
-_stderr_lacks "redirect message does NOT advertise the bypass" \
-  "$(_json "$PLUGIN" shell 'cmd > out.log')" 'ctx-truncate-ok'
-_stderr_has   "message names the tool form used"    "$J" "$PLUGIN"
-JL="$(_json "$LEGACY" shell 'cmd | head -3')"
+_stderr_lacks "redirect message does NOT advertise the bypass" "$JR" 'ctx-truncate-ok'
+_stderr_has   "message names the tool form used"    "$JR" "$PLUGIN"
+JL="$(_json "$LEGACY" shell 'cmd > out.log')"
 _stderr_has   "legacy form echoed, not hardcoded plugin form" "$JL" "$LEGACY"
-JR="$(_json "$PLUGIN" shell 'cmd > out.log')"
 _stderr_has   "redirect message offers tee"         "$JR" 'tee out.log'
 _stderr_has   "redirect message says stderr is fine" "$JR" '2>/dev/null'
+# The pipe note teaches the same lesson in one line, without a block.
+_notes        "pipe note names the token"           "$(_json "$PLUGIN" shell 'orb list | head -20')" '| head -20'
+_notes        "pipe note offers intent="            "$(_json "$PLUGIN" shell 'orb list | head -20')" 'intent='
+_notes        "legacy pipe note offers intent="     "$(_json "$LEGACY" shell 'cmd | head -3')" 'intent='
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

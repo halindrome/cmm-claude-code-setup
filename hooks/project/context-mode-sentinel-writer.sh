@@ -84,9 +84,9 @@ fi
 #
 # "live", not "ready": this hook is PostToolUse on a real ctx_* call, so reaching
 # this line means the MCP server answered — proof of life, not merely proof the
-# plugin is on disk. ctx-execute-enforcer.sh arms only on "live" and only while
-# this file stays fresh, so every ctx_* call is also the enforcer's heartbeat.
-# session-gate.sh checks existence only, so either verdict still opens that gate.
+# plugin is on disk. (ctx-execute-enforcer.sh, retired 2026-12-17, armed only on
+# "live".) session-gate.sh and subagent-cmm-startup.sh check existence only, so
+# either verdict opens them.
 echo "live" > "/tmp/context-mode-ready-${PROJECT_HASH}"
 
 exit 0

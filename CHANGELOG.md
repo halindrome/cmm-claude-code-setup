@@ -8,10 +8,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Version
 
 ## [Unreleased]
 
+### Removed
+- **`ctx-execute-enforcer` is retired.** It no longer blocks Bash commands, and re-running `setup.sh` deletes it from existing installs, including the VBW agent frontmatter. A 30-day audit (1,543 transcripts, 142k calls) and a 45-day follow-up found:
+  - The "route this command through ctx_execute" block cost more than it saved. Only 4% of redirected calls ended up keeping output out of context, because the retry carried no `intent=`.
+  - 66% of "compound shell command" blocks were plain sequencing. Some were caused only by the `&` in `2>&1`.
+  - Truncating pipes did not cause re-runs. Commands capped with `head`/`tail` were re-run 1.7% of the time, against 1.8% for uncapped ones.
+
+  `docs/retired-hooks.md` records the last versions and how to restore them.
+
+### Changed
+- **`ctx-payload-guard` now allows a `| head` / `| tail` pipe inside a ctx payload and adds a one-line note instead of blocking.** Over 45 days the pipe block cost 2,598 extra turns, about 471M context tokens (97% of them cache reads) and about 2.7 hours, to prevent re-runs worth about 11M tokens. Redirecting stdout to a file is still blocked, because nothing gets captured. The allows are counted as `ctx_payload_note`.
+- **`ctx-rules`:** the truncation rule now reads "Avoid" instead of "Never" and gives the measured reason.
+
 ### Added
+- **`ctx-default-intent.sh` adds a default `intent=` to shell `ctx_execute` calls that have none.** It uses `updatedInput`, so output over 5KB returns in search mode instead of raw, with no extra turn and no permission change. Over 30 days, 85% of `ctx_execute` calls carried no intent. The hook skips non-shell payloads, `ctx_execute_file` and auto permission mode, where a hook-changed MCP input can be denied. Register it from `rules/project-settings-example.json`.
 - **`make measure` now reports whether CMM and context-mode calls actually worked.** Section 10 classifies every call as ok, empty (a search found nothing), error, or blocked by a hook, per tool. Section 10b shows what the agent did next after a CMM call came back empty or errored: retried in the graph, or fell back to Read/Grep/Bash. `analyze-enforcement.py --help` now prints usage instead of crashing.
 
 ### Fixed
+- **`user-prompt-submit-skill-nudge` fires at most once per session.** Every `<task-notification>` and peer message arrives as a prompt and usually contains a navigation verb, so the nudge re-fired on each wake-up, and long agent-flow coordinators reloaded both skills over and over: the more-folders CVX-7480 coordinator called `Skill("cmm-rules")` 31 times in 13 compactions, every call right after this nudge (49 injections). A sentinel under `$TMPDIR` keyed on `session_id` now limits it to one nudge; after a compaction the SessionStart compact hook already asks for the reload. The text also says to skip the skills if they are already loaded.
+- **`setup.sh --project` no longer overwrites a skill the target repo commits.** When `.claude/skills/<name>/SKILL.md` is git-tracked and differs from the shipped copy, the install keeps the repo's version and says so, even with `--force`, instead of leaving a diff in the project's tracked files. Untracked copies are refreshed as before. New assertions in `tests/test-dedupe-global.sh`.
+- **`cwd-guard` no longer blocks `cd` in a subagent.** A subagent's Bash calls do not share a working directory: each starts at the session root, so a `cd` cannot drift anything, and the block only cost a turn. Calls carrying `agent_id` are allowed; the main session is guarded as before.
+- **`cmm-grep-nudge` needs the read verb and the source path in the same command.** It tested the whole line, so `bash …/lib/set-phase.sh …; cat panel-models.json` was blocked as code search. It now splits on `;`, `&`, `|` and newlines outside quotes.
+- **`agent-cmm-gate` accepts an agent whose definition already carries the CMM guidance.** It used to check only the spawn prompt, so a coordinator spawning `agent-flow:ticket-implementer`, whose definition includes the preamble, was blocked anyway. In a live run that cost two spawns, because the retry then went through auto mode's input check. The gate now resolves `subagent_type` to its definition and applies the same keyword test:
+  - `name` → `.claude/agents/` in the project, then `agents/` in the config dir;
+  - `plugin:name` → an installed plugin (`installed_plugins.json`), or a `--plugin-dir` passed to the running `claude`, read from the process tree. The plugin's `plugin.json` name has to match.
+- **Purging a retired hook now also removes it from agent frontmatter.** When `agent-override-generate.sh` cannot find the VBW base agents, it skips regeneration and leaves the old `.claude/agents/*.md` in place. Those kept calling the deleted file, which failed with exit 127 on every matching tool call. `purge_deprecated_hooks` now drops those hook items, and any matcher they leave empty. Seen in two sibling installs when the enforcer was retired.
+- **Re-running `setup.sh` refreshes the `_comment` on hooks that are already registered.** Before, the merge updated only `command`, so an old description (one naming the retired enforcer, for example) stayed forever.
 - **context-mode's hooks no longer run twice when the context-mode plugin is enabled.**
   - The plugin's own `hooks/hooks.json` registers SessionStart, PreToolUse, PostToolUse, UserPromptSubmit and PreCompact. `--project` registered the same upstream hooks again through `context-mode-hook-dispatch.sh`.
   - Every session therefore got two `<context_window_protection>` SessionStart blocks, two copies of the Read tip on each Read, and a second capture of every tool result. Transcripts from the last few days show 2,412 Read calls with the tip injected twice.

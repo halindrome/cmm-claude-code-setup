@@ -101,6 +101,15 @@ echo "stale rule from an older install" > .claude/rules/ctx-rules.md
 echo n | bash "$SETUP" --project --force --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
 _assert "--project --force refreshes then dedupes a stale rule copy" test ! -e .claude/rules/ctx-rules.md
 
+# A skill the project's repo commits is never overwritten, even with --force;
+# the same edit left untracked is refreshed as before.
+echo "repo's own skill" > .claude/skills/cmm-rules/SKILL.md
+git add -f .claude/skills/cmm-rules/SKILL.md
+echo "untracked local edit" > .claude/skills/ctx-rules/SKILL.md
+echo n | bash "$SETUP" --project --force --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "--project --force keeps a git-tracked skill"      grep -qx "repo's own skill" .claude/skills/cmm-rules/SKILL.md
+_assert "--project --force refreshes an untracked skill"   cmp -s "$REPO_ROOT/skills/ctx-rules/SKILL.md" .claude/skills/ctx-rules/SKILL.md
+
 # Positive control: with no global install the same --project run registers the
 # Read nudge, so its absence above is the dedupe's doing.
 P3="$T/proj3"; mkdir -p "$P3" && cd "$P3" && git init -q

@@ -15,10 +15,6 @@ hooks:
       hooks:
         - type: command
           command: "bash .claude/hooks/cmm-grep-nudge.sh"
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "bash .claude/hooks/ctx-execute-enforcer.sh"
   PostToolUse:
     - matcher: "mcp__codebase-memory-mcp__*"
       hooks:

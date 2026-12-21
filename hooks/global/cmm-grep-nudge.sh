@@ -264,7 +264,45 @@ if [ "$TOOL_NAME" = "Bash" ]; then
   BNAV_SCAN=$(printf '%s ' "$BNAV_HEAD" \
     | sed -E 's/\|[[:space:]]*(grep|rg|find|cat|head|tail|wc)[[:space:]]/| _sink_ /g' \
     | sed -E 's/(^|[[:space:]|;&(])(grep|rg|find|cat|head|tail|wc)[[:space:]]*$/\1_dangling_ /')
-  if echo "$BNAV_SCAN" | grep -qE '(^|[[:space:]|;&(])(grep|rg|find|cat|head|tail|wc)([[:space:]]|$)' && echo "$BNAV_HEAD" | grep -qE '(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)'; then
+  #
+  # The invariant is enforced per SIMPLE COMMAND: split on ; & | and newlines
+  # outside quotes, and block only when one segment holds both the verb and the
+  # path. Testing the whole line let a verb in one command pair with a path in
+  # another. Observed 2026-12-17 in a qa-manager subagent:
+  #   bash ~/Sources/claude-qa-manager/lib/set-phase.sh $S merging; cat panel-models.json
+  # blocked as code search (`lib/` from the script being RUN, `cat` from a JSON
+  # read), and so did the `( cd $S; … )` rewrite cwd-guard had recommended.
+  _bnav_same_command() {
+    command -v python3 >/dev/null 2>&1 || {
+      # Without python3, keep the old whole-line test (over-blocks, never under).
+      echo "$1" | grep -qE '(^|[[:space:]|;&(])(grep|rg|find|cat|head|tail|wc)([[:space:]]|$)' \
+        && echo "$1" | grep -qE '(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)'
+      return
+    }
+    printf '%s' "$1" | python3 -c '
+import re, sys
+s = sys.stdin.read(); segs = []; cur = ""; q = None; esc = False
+for ch in s:
+    if esc:                               # \X outside quotes: X is literal
+        cur += " " if ch == "\n" else ch  # (\<newline> continues the command)
+        esc = False
+    elif q:
+        cur += ch
+        if ch == q: q = None
+    elif ch == "\\":
+        esc = True; cur += ch
+    elif ch in "\"'"'"'":
+        q = ch; cur += ch
+    elif ch in ";&|\n":
+        segs.append(cur); cur = ""
+    else:
+        cur += ch
+segs.append(cur)
+verb = re.compile(r"(^|[\s(])(grep|rg|find|cat|head|tail|wc)(\s|$)")
+path = re.compile(r"(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)")
+sys.exit(0 if any(verb.search(x) and path.search(x) for x in segs) else 1)'
+  }
+  if _bnav_same_command "$BNAV_SCAN"; then
 
     # CMM availability check for Bash block (fail-open if CMM not configured)
     BASH_CWD=$(echo "$INPUT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('cwd',''))" 2>/dev/null)

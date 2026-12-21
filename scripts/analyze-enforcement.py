@@ -43,6 +43,7 @@ STACK_FP = [
     ("ctx-execute-cmm-nudge",  "nudge",  "[ctx-execute-cmm-nudge] This payload searches source"),
     ("ctx-execute-enforcer",   "gate",   "BLOCKED: Route this command through ctx_execute"),
     ("ctx-execute-enforcer",   "gate",   "BLOCKED: Compound shell command cannot be exempted"),
+    ("ctx-execute-enforcer",   "gate",   "BLOCKED: Piped shell command"),  # 2026-12-17 on; the two above are older transcripts
     ("agent-cmm-gate",         "gate",   "BLOCKED: Agent prompt does not reference codebase-memory-mcp"),
     ("session-gate",           "gate",   "BLOCKED: CMM index not refreshed"),
     ("session-gate",           "gate",   "BLOCKED: Context Mode is installed but not yet initialized"),

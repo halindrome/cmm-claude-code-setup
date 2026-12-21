@@ -115,7 +115,7 @@ fi
 # ORDERING GUARANTEE: SessionStart hooks run synchronously before any
 # PreToolUse hooks fire. This means the sentinel written below at
 # /tmp/context-mode-ready-${PROJECT_HASH} is guaranteed to exist before
-# ctx-execute-enforcer.sh checks for it on the first tool call. The
+# session-gate.sh checks for it on the first tool call. The
 # delete-then-recreate pattern (lines 55-56 delete, lines 87-89 recreate)
 # is safe because no PreToolUse hook can interleave between them.
 CONTEXT_MODE_INSTALLED=0

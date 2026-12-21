@@ -73,6 +73,12 @@ ti = data.get("tool_input", {}) or {}
 # still printed the project root). Bash-matcher hooks fire on Monitor too.
 if data.get("tool_name") == "Monitor" or ti.get("run_in_background") is True:
     print("ALLOW"); sys.exit(0)
+# A subagent's Bash calls do not share a persistent cwd either: each starts at
+# the session root (verified 2026-12-17: a subagent ran `cd <root>/hooks`, then
+# `pwd` in its next call printed the root). Only the main session can drift.
+# Subagent calls carry agent_id in the hook input; the main session's do not.
+if data.get("agent_id"):
+    print("ALLOW"); sys.exit(0)
 cmd = ti.get("command", "") or data.get("command", "")
 if not cmd:
     print("ALLOW"); sys.exit(0)

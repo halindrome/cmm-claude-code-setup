@@ -28,7 +28,7 @@
 #   Case 3 — --skip-context-mode: no upstream entries written; regular project
 #            hooks (session-gate.sh etc.) are still registered.
 #   Case 4 — Matcher ordering: our PreToolUse hooks (session-gate,
-#            ctx-execute-enforcer, cmm-nudge, cmm-grep-nudge) appear at lower
+#            cmm-nudge, cmm-grep-nudge) appear at lower
 #            array indices than the new upstream context-mode PreToolUse entry.
 #   Case 5 — Deprecated-wrapper cleanup: pre-existing context-mode-event-logger.sh
 #            and context-mode-pre-compact.sh wrappers are removed from disk AND
@@ -230,8 +230,8 @@ upstream_idx = next(
 if upstream_idx is None:
     errors.append("context-mode upstream PreToolUse entry not found")
 else:
-    # Our hooks: session-gate.sh, ctx-execute-enforcer.sh, cmm-nudge.sh, cmm-grep-nudge.sh
-    for needle in ("session-gate.sh", "ctx-execute-enforcer.sh", "cmm-nudge.sh", "cmm-grep-nudge.sh"):
+    # Our hooks: session-gate.sh, cmm-nudge.sh, cmm-grep-nudge.sh
+    for needle in ("session-gate.sh", "cmm-nudge.sh", "cmm-grep-nudge.sh"):
         idx = next((i for i, e in enumerate(pre) if needle in cmd(e)), None)
         if idx is None:
             errors.append(f"{needle} not found in PreToolUse")
