@@ -72,16 +72,28 @@ else
 fi
 
 echo "--- Gate inline fallback fires when the asset is absent ---"
-mkdir -p "$TMP/hooks-nofallback"
-cp "$GATE" "$TMP/hooks-nofallback/agent-cmm-gate.sh"   # no sibling ../skills asset
+mkdir -p "$TMP/bare/hooks"
+cp "$GATE" "$TMP/bare/hooks/agent-cmm-gate.sh"   # no sibling ../skills asset
 rc=0
-OUT2="$(echo "$NOKW" | CLAUDE_CONFIG_DIR="$TMP/nocfg" bash "$TMP/hooks-nofallback/agent-cmm-gate.sh" 2>&1)" || rc=$?
+OUT2="$(echo "$NOKW" | CLAUDE_CONFIG_DIR="$TMP/nocfg" bash "$TMP/bare/hooks/agent-cmm-gate.sh" 2>&1)" || rc=$?
 if [ "$rc" -eq 2 ]; then pass "fallback blocks (exit 2)"; else fail "fallback exit expected 2, got $rc"; fi
 if printf '%s' "$OUT2" | grep -qF "Copy-paste" && printf '%s' "$OUT2" | grep -qF "search_graph"; then
   pass "fallback emits inline copy-paste block"
 else
   fail "fallback missing inline block"
 fi
+# The asset-only marker must be absent, or the "fallback" run actually found an asset.
+if printf '%s' "$OUT2" | grep -qF 'REQUIRED `project=`'; then fail "fallback run found an asset (layout not isolated)"; else pass "fallback run used the inline block, not an asset"; fi
+
+echo "--- Gate reads the preamble skill from the global config when no sibling asset exists ---"
+# Project installs skip a skill the global install already provides, so this is
+# the path most project-installed gates take.
+mkdir -p "$TMP/cfg/skills/cmm-agent-preamble"
+cp "$ASSET" "$TMP/cfg/skills/cmm-agent-preamble/SKILL.md"
+rc=0
+OUT3="$(echo "$NOKW" | CLAUDE_CONFIG_DIR="$TMP/cfg" bash "$TMP/bare/hooks/agent-cmm-gate.sh" 2>&1)" || rc=$?
+if [ "$rc" -eq 2 ]; then pass "global-skill gate blocks (exit 2)"; else fail "global-skill gate exit expected 2, got $rc"; fi
+if printf '%s' "$OUT3" | grep -qF 'REQUIRED `project=`'; then pass "gate read \$CLAUDE_CONFIG_DIR/skills/cmm-agent-preamble/SKILL.md"; else fail "gate did not read the global preamble skill"; fi
 
 echo "--- Gate still ALLOWS a prompt that already references CMM tools (exit 0) ---"
 rc=0
@@ -132,6 +144,17 @@ for r in cmm-rules ctx-rules; do
   _has "rules/$r.md points at Skill('$r')" "$ROOT/rules/$r.md" "Skill('$r')"
 done
 _has "rules/cmm-rules.md points at Skill('cmm-agent-preamble')" "$ROOT/rules/cmm-rules.md" "Skill('cmm-agent-preamble')"
+# The size cap invites trimming; these lines must survive it. Each prevents a
+# call that otherwise fails, or a wrong conclusion drawn from a valid result.
+_has "rules/cmm-rules.md keeps: project= required"     "$ROOT/rules/cmm-rules.md" '`project=` is required'
+_has "rules/cmm-rules.md keeps: search_code pattern="  "$ROOT/rules/cmm-rules.md" '`search_code` takes `pattern=`'
+_has "rules/cmm-rules.md keeps: trace_path direction"  "$ROOT/rules/cmm-rules.md" 'direction="inbound"'
+_has "rules/cmm-rules.md keeps: empty result note"     "$ROOT/rules/cmm-rules.md" "empty result is not a missing index"
+_has "rules/cmm-rules.md keeps: worktree note"         "$ROOT/rules/cmm-rules.md" "is its own project"
+_has "rules/ctx-rules.md keeps: ctx_search first"      "$ROOT/rules/ctx-rules.md" "ctx_search(queries="
+_has "rules/ctx-rules.md keeps: head/tail guidance"    "$ROOT/rules/ctx-rules.md" '`| head`'
+_has "rules/ctx-rules.md keeps: guessed failure string" "$ROOT/rules/ctx-rules.md" "failure string you guessed"
+_has "rules/ctx-rules.md keeps: zsh is not bash"       "$ROOT/rules/ctx-rules.md" "runs \`\$SHELL\` (zsh), not bash"
 if [ -e "$ROOT/rules/cmm-agent-preamble.md" ]; then fail "preamble still ships as an always-loaded rule"; else pass "preamble no longer ships as a rule"; fi
 
 echo ""
