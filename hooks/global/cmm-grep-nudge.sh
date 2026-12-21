@@ -281,15 +281,18 @@ if [ "$TOOL_NAME" = "Bash" ]; then
     }
     printf '%s' "$1" | python3 -c '
 import re, sys
-s = sys.stdin.read(); segs = []; cur = ""; q = None
+s = sys.stdin.read(); segs = []; cur = ""; q = None; esc = False
 for ch in s:
-    if q:
+    if esc:                               # \X outside quotes: X is literal
+        cur += " " if ch == "\n" else ch  # (\<newline> continues the command)
+        esc = False
+    elif q:
         cur += ch
         if ch == q: q = None
+    elif ch == "\\":
+        esc = True; cur += ch
     elif ch in "\"'"'"'":
         q = ch; cur += ch
-    elif ch == "\n" and cur.endswith("\\"):
-        cur = cur[:-1] + " "              # line continuation: same command
     elif ch in ";&|\n":
         segs.append(cur); cur = ""
     else:

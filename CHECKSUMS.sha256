@@ -5,7 +5,7 @@
 fec4e4c658224c6021c9288240bc896cd54896b09401469c9ceeeb755aea5a53  agents/vbw-lead.md
 04fe4b3df5803a0cdb5ebd42b91a1ae56984aa7ebe6a0338e847d9a280d26fe2  agents/vbw-qa.md
 714f19f877918be26a6648ba21a5f1dd1f2f121c3a59b618b38222d2e6a367a4  agents/vbw-scout.md
-7c66dac563d9c394240b4080599b4e91710fad1c9410e622b76adbacc6269d20  hooks/global/cmm-grep-nudge.sh
+cba7457820ace12259ed2e90ee897491a31adf08cb066f3fd89f72cd5ced19a0  hooks/global/cmm-grep-nudge.sh
 c9130805499c896a4749d4c876e11790907592a99210807fe486cc903f70a0bb  hooks/global/cmm-nudge.sh
 3890f5584f1815a61595f172259c70bb73a1a5f623608fc5e35d86145bd26b9c  hooks/global/cmm-orient-nudge.sh
 97eca54dfdb29f18400e0e7d78b28b935243f02a37346d4b1e0fe31cab6fdb67  hooks/global/reindex-after-edit.sh
@@ -55,7 +55,7 @@ c8e3b3229d83fedb41f04a624e01d33dfe6f439bf4995c4f2cf366b51698b8af  tests/test-ana
 3042ebc3afaf4c31408439aa1e46bde270b43ca836b898d680a402bc7b142404  tests/test-cmm-agent-passthrough.sh
 ad497a4ee94d4f463d16376acdb54f4e1d4fe621bd4b72958562724f5cfc0893  tests/test-cmm-agent-preamble.sh
 00fc9eadac7e515287d6e19ca1ec2d8ac688f650db8da50f72c5506c0a8fc815  tests/test-cmm-coverage-advisory.sh
-6f1a1934566fd71b10f9f732d92d6c5a44b5d74c8c5c772d6b6b8b2ac8f44e4b  tests/test-cmm-grep-nudge.sh
+d66514699f4969b1b95fda43832177135c85f20bf2f7924a09d1ac38d54c0dd9  tests/test-cmm-grep-nudge.sh
 ca68d67d7d31a219b6c78a3ed86574336eae072e2cafceffbc3abfb212fa6d8e  tests/test-cmm-nudge-blocking.sh
 5a345e4ebb54a2bad42f312a001fb49204cbe6a2138e30c6e910a8262e392e4d  tests/test-cmm-orient-nudge.sh
 c88cdc6b5981967b76ec61ec6f7d99a0ec2bad2e96b78f00cc027323dfedcca7  tests/test-cmm-registered-lib.sh
@@ -79,7 +79,7 @@ fe12d668f388ac362d846656c46d7298a898ba005e85b88ed537a53aaf4d6315  tests/test-hoo
 b53741fbaeba408c3619d822aad2235b372af467efab176a578ce05c0869a987  tests/test-other-checkout.sh
 3cb4a78464bcab3c22d2943dc8723c1b8ca8ade7ee34251708c4ee7140a3f102  tests/test-per-project-call-count.sh
 1a35f4687ba59ba8007776968a40e5e53805a2f62ba251cea3413891b10bfe0b  tests/test-phase-45-bundle-install.sh
-90c77f08f9716bbac9d71c6ab513b18e16dac2c818dd4af3c05529af4613a201  tests/test-phase-46-bundle-install.sh
+1588e861be675f5569034dccbb1b1ed8ed5e2ed3ff0001ad1a58161a64bd4914  tests/test-phase-46-bundle-install.sh
 df9a23ca69a999d03c7e95ad5a5975b465d4e1dafd9966e4045180cd3f41c9b6  tests/test-phase-47-bundle-install.sh
 925ea688b3edcd4c616d7fc47788e8ceeadab00da2f1c276302936f09bbc1294  tests/test-phase-48-statusline-reprompt.sh
 4c20b7f4759ff6e12cfa063142c4da5e7eea6c775323efcb682de1c6459eb4b6  tests/test-phase-49-agent-sync.sh

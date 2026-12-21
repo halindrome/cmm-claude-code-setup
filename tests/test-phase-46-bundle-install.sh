@@ -95,6 +95,18 @@ found = any(
 sys.exit(0 if found else 1)
 "
 
+_assert "ctx-default-intent.sh installed" test -x ".claude/hooks/ctx-default-intent.sh"
+_assert "ctx-default-intent registered under PreToolUse for plugin form AND legacy form" \
+    python3 -c "
+import json, sys
+entries = json.load(open('.claude/settings.json')).get('hooks', {}).get('PreToolUse', [])
+required = {'mcp__plugin_context-mode_context-mode__ctx_execute', 'mcp__context-mode__ctx_execute'}
+sys.exit(0 if any(
+    required <= set(e.get('matcher', '').split('|')) and
+    any('ctx-default-intent.sh' in h.get('command', '') for h in e.get('hooks', []))
+    for e in entries) else 1)
+"
+
 # --- Existing soft-advisory cmm-grep-nudge must still be registered (coexistence) ---
 _assert "cmm-grep-nudge.sh still registered (coexists with grep-cmm-gate)" \
     python3 -c "
