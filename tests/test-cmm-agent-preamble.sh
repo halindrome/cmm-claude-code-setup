@@ -9,7 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-ASSET="$ROOT/rules/cmm-agent-preamble.md"
+ASSET="$ROOT/skills/cmm-agent-preamble/SKILL.md"
 GATE="$ROOT/hooks/project/agent-cmm-gate.sh"
 STARTUP="$ROOT/hooks/project/subagent-cmm-startup.sh"
 
@@ -24,7 +24,7 @@ _lacks() { # _lacks <label> <file> <substring>
 }
 
 echo "--- Asset exists and is well-formed ---"
-if [ -f "$ASSET" ]; then pass "asset present: rules/cmm-agent-preamble.md"; else fail "asset missing"; fi
+if [ -f "$ASSET" ]; then pass "asset present: skills/cmm-agent-preamble/SKILL.md"; else fail "asset missing"; fi
 _has "asset has 'copy from here' marker"  "$ASSET" "--- copy from here ---"
 _has "asset has 'copy to here' marker"    "$ASSET" "--- copy to here ---"
 
@@ -43,18 +43,22 @@ done
 echo "--- Gate emits the asset copy-region (installed layout) and blocks (exit 2) ---"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/hooks" "$TMP/rules"
+mkdir -p "$TMP/hooks" "$TMP/skills/cmm-agent-preamble"
 cp "$GATE" "$TMP/hooks/agent-cmm-gate.sh"
-cp "$ASSET" "$TMP/rules/cmm-agent-preamble.md"
+cp "$ASSET" "$TMP/skills/cmm-agent-preamble/SKILL.md"
 NOKW='{"tool_name":"Agent","tool_input":{"subagent_type":"dev","prompt":"refactor the function in this file and the class method to fix a debug issue in the module"}}'
 rc=0
-OUT="$(echo "$NOKW" | bash "$TMP/hooks/agent-cmm-gate.sh" 2>&1)" || rc=$?
+# Empty config dir: the asset must come from the installed layout, not a real
+# global install on the machine running the test.
+OUT="$(echo "$NOKW" | CLAUDE_CONFIG_DIR="$TMP/nocfg" bash "$TMP/hooks/agent-cmm-gate.sh" 2>&1)" || rc=$?
 if [ "$rc" -eq 2 ]; then pass "gate blocks missing-keyword prompt (exit 2)"; else fail "gate exit expected 2, got $rc"; fi
 if printf '%s' "$OUT" | grep -qF "search_graph" && printf '%s' "$OUT" | grep -qF "ctx_execute"; then
   pass "gate emitted preamble tool vocabulary from asset"
 else
   fail "gate did not emit preamble tool vocabulary"
 fi
+# A line only the asset carries (the inline fallback lacks it) proves the asset was read.
+if printf '%s' "$OUT" | grep -qF 'REQUIRED `project=`'; then pass "gate read the installed skills/ asset"; else fail "gate did not read skills/cmm-agent-preamble/SKILL.md"; fi
 if printf '%s' "$OUT" | grep -qiF "bypass this gate" || printf '%s' "$OUT" | grep -qiF "bypass"; then
   pass "gate warns Workflow agent() prompts bypass it"
 else
@@ -69,9 +73,9 @@ fi
 
 echo "--- Gate inline fallback fires when the asset is absent ---"
 mkdir -p "$TMP/hooks-nofallback"
-cp "$GATE" "$TMP/hooks-nofallback/agent-cmm-gate.sh"   # no sibling ../rules asset
+cp "$GATE" "$TMP/hooks-nofallback/agent-cmm-gate.sh"   # no sibling ../skills asset
 rc=0
-OUT2="$(echo "$NOKW" | bash "$TMP/hooks-nofallback/agent-cmm-gate.sh" 2>&1)" || rc=$?
+OUT2="$(echo "$NOKW" | CLAUDE_CONFIG_DIR="$TMP/nocfg" bash "$TMP/hooks-nofallback/agent-cmm-gate.sh" 2>&1)" || rc=$?
 if [ "$rc" -eq 2 ]; then pass "fallback blocks (exit 2)"; else fail "fallback exit expected 2, got $rc"; fi
 if printf '%s' "$OUT2" | grep -qF "Copy-paste" && printf '%s' "$OUT2" | grep -qF "search_graph"; then
   pass "fallback emits inline copy-paste block"
@@ -95,24 +99,21 @@ echo "--- Docs explain the real limitation and point at the asset ---"
 # Measured 2026-09-03: PreToolUse hooks DO fire inside subagents on every CC version
 # 2.1.175-2.1.260. The old assertions pinned the disproven #34692 claim; these pin the
 # corrected wording so the rewrite cannot silently regress.
-_has "cmm-rules: states hooks do fire in subagents" "$ROOT/rules/cmm-rules.md" "**do** fire inside subagents"
-_has "cmm-rules: scopes bypass to the spawn gate"   "$ROOT/rules/cmm-rules.md" "agent-cmm-gate.sh"
-_has "cmm-rules: justifies preamble on adoption"    "$ROOT/rules/cmm-rules.md" "**zero** CMM calls"
-_has "cmm-rules: points at preamble asset"       "$ROOT/rules/cmm-rules.md" "cmm-agent-preamble.md"
-_has "ctx-rules: states hooks do fire in subagents" "$ROOT/rules/ctx-rules.md" "**do** fire for tool calls"
-_has "ctx-rules: points at preamble asset"       "$ROOT/rules/ctx-rules.md" "cmm-agent-preamble.md"
-_has "preamble: states hooks do reach the agent"    "$ROOT/rules/cmm-agent-preamble.md" "Hooks **do** reach inside a running subagent"
-_lacks "cmm-rules: stale #34692 claim removed"   "$ROOT/rules/cmm-rules.md" "34692"
-_lacks "ctx-rules: stale #34692 claim removed"   "$ROOT/rules/ctx-rules.md" "34692"
-_lacks "preamble: stale #34692 claim removed"    "$ROOT/rules/cmm-agent-preamble.md" "34692"
-_has "README: references preamble asset"         "$ROOT/README.md" "cmm-agent-preamble.md"
+_has "cmm-rules: states hooks do fire in subagents" "$ROOT/skills/cmm-rules/SKILL.md" "**do** fire inside subagents"
+_has "cmm-rules: scopes bypass to the spawn gate"   "$ROOT/skills/cmm-rules/SKILL.md" "agent-cmm-gate.sh"
+_has "cmm-rules: justifies preamble on adoption"    "$ROOT/skills/cmm-rules/SKILL.md" "**zero** CMM calls"
+_has "cmm-rules: points at preamble asset"       "$ROOT/skills/cmm-rules/SKILL.md" "skills/cmm-agent-preamble"
+_has "ctx-rules: states hooks do fire in subagents" "$ROOT/skills/ctx-rules/SKILL.md" "**do** fire for tool calls"
+_has "ctx-rules: points at preamble asset"       "$ROOT/skills/ctx-rules/SKILL.md" "skills/cmm-agent-preamble"
+_has "preamble: states hooks do reach the agent"    "$ASSET" "Hooks **do** reach inside a running subagent"
+_lacks "cmm-rules: stale #34692 claim removed"   "$ROOT/skills/cmm-rules/SKILL.md" "34692"
+_lacks "ctx-rules: stale #34692 claim removed"   "$ROOT/skills/ctx-rules/SKILL.md" "34692"
+_lacks "preamble: stale #34692 claim removed"    "$ASSET" "34692"
+_has "README: references preamble asset"         "$ROOT/README.md" "skills/cmm-agent-preamble"
 _has "README: notes Workflow bypass"             "$ROOT/README.md" "bypass"
 # CONTRIBUTING carried the same stale claim ("SubagentStart hooks cannot
 # intercept tool calls inside the subagent") and was corrected by WS3, but
 # nothing pinned it — absence of a pin is how a correction silently regresses.
-# NB: skills/ctx-rules/SKILL.md has no subagent section at all, so it never
-# carried the claim and there is nothing to assert there.
-#
 # Pin the POSITIVE claim, not the absence of a phrase. "cannot intercept tool
 # calls" still appears there and is correct in its own sentence — SubagentStart
 # is a startup hook and genuinely cannot; what was wrong was concluding that
@@ -123,6 +124,15 @@ _has "CONTRIBUTING: states PreToolUse does fire in subagents" \
   "$ROOT/CONTRIBUTING.md" "**do** fire on tool calls made inside a subagent"
 _has "CONTRIBUTING: scopes the bypass to the spawn gate" \
   "$ROOT/CONTRIBUTING.md" "agent-cmm-gate.sh"
+
+echo "--- Always-loaded rules stay lean; detail lives in the skills ---"
+for r in cmm-rules ctx-rules; do
+  sz=$(wc -c < "$ROOT/rules/$r.md")
+  if [ "$sz" -le 3072 ]; then pass "rules/$r.md is lean ($sz bytes)"; else fail "rules/$r.md is $sz bytes (> 3 KB) — move detail to skills/$r"; fi
+  _has "rules/$r.md points at Skill('$r')" "$ROOT/rules/$r.md" "Skill('$r')"
+done
+_has "rules/cmm-rules.md points at Skill('cmm-agent-preamble')" "$ROOT/rules/cmm-rules.md" "Skill('cmm-agent-preamble')"
+if [ -e "$ROOT/rules/cmm-agent-preamble.md" ]; then fail "preamble still ships as an always-loaded rule"; else pass "preamble no longer ships as a rule"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

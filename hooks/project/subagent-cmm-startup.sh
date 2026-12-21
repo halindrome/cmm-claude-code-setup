@@ -57,7 +57,7 @@ fi
 # (~2,210 times per 30 days, measured 2026-09-03) — delivery is not the problem.
 # Adoption is: 52% of gated subagent transcripts still make zero CMM calls, and a
 # blocked Grep becomes a Read more often than a search_graph. So this hook is a
-# floor; the durable lever remains baking rules/cmm-agent-preamble.md into the
+# floor; the durable lever remains baking skills/cmm-agent-preamble/SKILL.md into the
 # subagent's PROMPT.
 #
 # Guidance only — never index state. A fresh subagent has no prior leanings, so

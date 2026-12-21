@@ -110,6 +110,22 @@ echo n | bash "$SETUP" --project --force --yes --skip-mcp-check --skip-statuslin
 _assert "--project --force keeps a git-tracked skill"      grep -qx "repo's own skill" .claude/skills/cmm-rules/SKILL.md
 _assert "--project --force refreshes an untracked skill"   cmp -s "$REPO_ROOT/skills/ctx-rules/SKILL.md" .claude/skills/ctx-rules/SKILL.md
 
+# A retired rule (the preamble moved to a skill) is removed from the project copy,
+# unless the repo tracks it. The preamble skill is installed in its place.
+echo "old preamble rule" > .claude/rules/cmm-agent-preamble.md
+echo n | bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "--project removes a retired rule copy"          test ! -e .claude/rules/cmm-agent-preamble.md
+_assert "--project installs the preamble skill"          test -f .claude/skills/cmm-agent-preamble/SKILL.md
+echo "old preamble rule" > .claude/rules/cmm-agent-preamble.md
+git add -f .claude/rules/cmm-agent-preamble.md
+echo n | bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1
+_assert "--project keeps a git-tracked retired rule"     test -f .claude/rules/cmm-agent-preamble.md
+# Global: the retired rule is removed from the config dir's rules/.
+echo "old preamble rule" > "$CFG/rules/cmm-agent-preamble.md"
+(cd "$T" && echo n | bash "$SETUP" --global --yes --skip-statusline --no-migrate >/dev/null 2>&1)
+_assert "--global removes a retired rule copy"           test ! -e "$CFG/rules/cmm-agent-preamble.md"
+_assert "--global installs the preamble skill"           test -f "$CFG/skills/cmm-agent-preamble/SKILL.md"
+
 # Positive control: with no global install the same --project run registers the
 # Read nudge, so its absence above is the dedupe's doing.
 P3="$T/proj3"; mkdir -p "$P3" && cd "$P3" && git init -q

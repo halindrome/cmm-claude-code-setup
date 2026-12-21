@@ -239,7 +239,7 @@ Register in `~/.claude/settings.json`:
 
 ## Subagent Instructions Template
 
-When spawning subagents, include CMM/ctx instructions in the prompt to ensure they use CMM. The canonical, installable block lives in [`rules/cmm-agent-preamble.md`](rules/cmm-agent-preamble.md) (installed to `.claude/rules/cmm-agent-preamble.md`) — paste the region between its copy markers into every subagent prompt. Abbreviated:
+When spawning subagents, include CMM/ctx instructions in the prompt to ensure they use CMM. The canonical, installable block lives in [`skills/cmm-agent-preamble/SKILL.md`](skills/cmm-agent-preamble/SKILL.md) (installed as the on-demand skill `cmm-agent-preamble`, so it is not loaded into every session) — paste the region between its copy markers into every subagent prompt. Abbreviated:
 
 ```
 **Code navigation (MANDATORY):** Use codebase-memory-mcp MCP tools for all code exploration.
@@ -257,7 +257,7 @@ through ctx_execute / ctx_batch_execute / ctx_search so findings — not raw byt
 - **Agent-tool subagents (including a manager's nested lens grandchildren):** project `PreToolUse` hooks **do** fire on their `Read`/`Grep`/`Bash` (verified to depth 2), so `cmm-nudge` / `grep-cmm-gate` / `cmm-grep-nudge` redirect them toward CMM/ctx **even if their prompt never mentions CMM**. Here the spawn-gate is mostly a proactive nudge, not the enforcement.
 - **Workflow-spawned workers** (`agent()` / `parallel()` / `pipeline()` lenses): project `PreToolUse` hooks **do** fire inside them as well (757 gate emissions measured over 120 days), but they **bypass the spawn-gate** — a Workflow spawn surfaces as a `Workflow` call, which `PreToolUse:Agent` cannot match (163 `Workflow` calls, 0 gated). So the behavioural gates reach them; only the author-facing prompt check does not.
 
-So: for a **Workflow** panel, bake the preamble into the `agent()` prompt (`rules/cmm-agent-preamble.md`) — nothing checks the prompt for you. For **Agent-tool** panels you can instead **exempt purpose-built agent types** from the spawn-gate via `.claude/cmm-agent-passthrough.txt` (one agent-type per line, `#` comments and shell globs allowed) — the inside-child hooks keep enforcing, so you drop only the prompt-nag. This is the tool-agnostic path: a skill lists its reviewer/manager types and never has to mention CMM.
+So: for a **Workflow** panel, bake the preamble into the `agent()` prompt (`skills/cmm-agent-preamble/SKILL.md`) — nothing checks the prompt for you. For **Agent-tool** panels you can instead **exempt purpose-built agent types** from the spawn-gate via `.claude/cmm-agent-passthrough.txt` (one agent-type per line, `#` comments and shell globs allowed) — the inside-child hooks keep enforcing, so you drop only the prompt-nag. This is the tool-agnostic path: a skill lists its reviewer/manager types and never has to mention CMM.
 
 **Reaching an agent is not the same as changing it.** Across 1,798 transcripts, 97.2% of subagent transcripts carried a hook emission — yet 52% of gated subagent transcripts making 5+ tool calls issued **zero** CMM calls, and only 13–25% of blocked code searches were followed by a CMM call. Blocked agents pivot to `Read`/`Bash` rather than to `search_graph`. Treat the hooks as a floor, and the prompt as the lever.
 
