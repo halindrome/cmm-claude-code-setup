@@ -100,6 +100,8 @@ BARE='---\nname: %s\n---\nRead the files you need.\n'
 printf -- "$GUIDED" impl > "$PROJ/.claude/agents/impl.md"
 printf -- "$BARE" plain > "$PROJ/.claude/agents/plain.md"
 printf -- "$GUIDED" gimpl > "$CLAUDE_CONFIG_DIR/agents/gimpl.md"
+printf -- '---\nname: %s\ntools: Read, mcp__codebase-memory-mcp__search_graph\n---\nRead the files you need.\n' \
+    granted > "$PROJ/.claude/agents/granted.md"
 mkplugin() {  # dir, plugin name, agent name
     mkdir -p "$1/.claude-plugin" "$1/agents"
     printf '{"name":"%s"}' "$2" > "$1/.claude-plugin/plugin.json"
@@ -128,6 +130,7 @@ _def "Test 18: installed plugin agent definition allowed" 0 flowx:impl
 _def "Test 19: plugin.json name must match the prefix" 2 flowy:impl
 _def "Test 20: unknown agent type still blocked" 2 nosuch:impl
 _def "Test 21: path traversal in the type is not followed" 2 "flowx:../agents/impl"
+_def "Test 21b: CMM tool grant in frontmatter only is not guidance" 2 granted
 
 # --plugin-dir is read from the process tree. The wrapping shell keeps it in its argv.
 actual=0

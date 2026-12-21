@@ -426,6 +426,8 @@ _assert_exit "c26: same command after an unrelated one still blocked" 2 \
     "$(_c25_json 'echo hi && cat src/main.py')"
 _assert_exit "c26: pipeline head still blocked" 2 \
     "$(_c25_json 'find src/ -name x | xargs grep foo')"
+_assert_exit "c26: backslash line continuation stays one command" 2 \
+    "$(_c25_json $'grep -rn foo \\\n  src/')"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -140,7 +140,14 @@ else:
 kw = re.compile(os.environ["GATE_KW"], re.I)
 for c in cands:
     try:
-        if kw.search(open(c).read()):
+        t = open(c).read()
+        # Body only: a CMM tool grant or hook matcher in the frontmatter is
+        # access, not guidance.
+        if t.startswith("---"):
+            end = t.find("\n---", 3)
+            if end != -1:
+                t = t[end + 4:]
+        if kw.search(t):
             print(c)
             break
     except OSError:

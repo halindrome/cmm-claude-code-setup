@@ -338,6 +338,32 @@ fi
 
 # ===================================================================
 echo ""
+echo "=== Test 8: allow types land under their allows key, never in total_blocks ==="
+# ===================================================================
+# Arguments exactly as the callers pass them (ctx-default-intent.sh, ctx-payload-guard.sh).
+
+TMPDIR_T8="$TMPDIR_ROOT/t8"
+FAKE_HOME_T8="$TMPDIR_T8/home"
+REPO_T8="$TMPDIR_T8/repo"
+mkdir -p "$FAKE_HOME_T8/.cache/codebase-memory-mcp" "$REPO_T8"
+git -C "$REPO_T8" init -q
+REPO_T8_REAL="$(cd "$REPO_T8" && pwd -P)"
+HASH_T8=$(echo "$REPO_T8_REAL" | md5 -q 2>/dev/null || echo "$REPO_T8_REAL" | md5sum | awk '{print $1}')
+COUNTER_T8="$FAKE_HOME_T8/.cache/codebase-memory-mcp/_block-counts-${HASH_T8}.json"
+
+(cd "$REPO_T8" && HOME="$FAKE_HOME_T8" bash "$TRACK_HOOK" "ctx_intent_default" "shell") 2>/dev/null
+(cd "$REPO_T8" && HOME="$FAKE_HOME_T8" bash "$TRACK_HOOK" "ctx_payload_note") 2>/dev/null
+(cd "$REPO_T8" && HOME="$FAKE_HOME_T8" bash "$TRACK_HOOK" "ctx_payload_note") 2>/dev/null
+
+T8=$(python3 -c "import json; d=json.load(open('$COUNTER_T8')); a=d.get('allows',{}); print(a.get('ctx-default-intent-shell'), a.get('ctx-payload-guard-note-unspecified'), d.get('total_blocks',0))" 2>/dev/null || echo "ERR")
+if [ "$T8" = "1 2 0" ]; then
+  pass "ctx_intent_default -> allows.ctx-default-intent-shell=1, ctx_payload_note -> allows.ctx-payload-guard-note-unspecified=2, total_blocks=0"
+else
+  fail "allow keys expected '1 2 0', got '$T8'"
+fi
+
+# ===================================================================
+echo ""
 echo "=== Summary ==="
 echo "Passed: $PASS"
 echo "Failed: $FAIL"

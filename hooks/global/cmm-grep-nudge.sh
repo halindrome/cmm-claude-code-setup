@@ -288,6 +288,8 @@ for ch in s:
         if ch == q: q = None
     elif ch in "\"'"'"'":
         q = ch; cur += ch
+    elif ch == "\n" and cur.endswith("\\"):
+        cur = cur[:-1] + " "              # line continuation: same command
     elif ch in ";&|\n":
         segs.append(cur); cur = ""
     else:
