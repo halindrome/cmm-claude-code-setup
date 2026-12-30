@@ -16,10 +16,10 @@ test:
 	$(if $(TESTS),,$(error no tests/test-*.sh found — run make from the repository root))
 	@fail=0; \
 	for t in $(TESTS); do \
-	  if bash "$$t" >/dev/null 2>&1; then \
+	  if out=$$(bash "$$t" 2>&1); then \
 	    echo "  PASS  $$t"; \
 	  else \
-	    echo "  FAIL  $$t"; fail=1; \
+	    echo "  FAIL  $$t"; printf '%s\n' "$$out"; fail=1; \
 	  fi; \
 	done; \
 	if [ $$fail -ne 0 ]; then \

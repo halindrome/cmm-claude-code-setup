@@ -201,6 +201,63 @@ _def "Test 34: with two installs, both must carry the guidance" 2 dup:impl
 printf -- "$GUIDED" plain > "$CLAUDE_CONFIG_DIR/agents/plain.md"
 _def "Test 31: unguided project definition shadows a guided global one" 2 plain
 
+echo "--- Tests 35-78: guidance in a brief the prompt says to read ---"
+mkdir -p "$SCRATCH/work"
+echo "Use search_graph and trace_path." > "$SCRATCH/work/BRIEF.md"
+echo "Be brief." > "$SCRATCH/work/plain.md"
+_brief() { # <label> <exit> <prompt>
+    _assert_exit "$1" "$2" "$(jq -cn --arg p "$3 Trace the function that computes this in the module." --arg d "$SCRATCH/work" \
+        '{tool_name:"Agent",cwd:$d,tool_input:{subagent_type:"general-purpose",prompt:$p}}')"
+}
+_brief "Test 35: guided brief, absolute path" 0 "Read $SCRATCH/work/BRIEF.md first and follow it."
+_brief "Test 36: guided brief, relative path in backticks" 0 'Follow the rules in `BRIEF.md`.'
+_brief "Test 37: brief without guidance still blocked" 2 "Read $SCRATCH/work/plain.md first."
+_brief "Test 38: missing brief still blocked" 2 "Read $SCRATCH/work/gone.md first."
+_brief "Test 39: guided file only mentioned still blocked" 2 "Write your answers to $SCRATCH/work/BRIEF.md."
+_brief "Test 40: told not to read it still blocked" 2 "Do not read BRIEF.md."
+_brief "Test 41: second file named is the guided one" 0 "Read plain.md, then BRIEF.md."
+_brief "Test 42: \$( ) in a path is not run" 2 "Read \$(touch $SCRATCH/pwned).md first."
+[ ! -e "$SCRATCH/pwned" ] || { echo "FAIL: Test 42 executed prompt text"; FAIL=$((FAIL+1)); }
+cp "$SCRATCH/work/BRIEF.md" "$SCRATCH/work/notes.txt"
+_brief "Test 43: \"Don't read\" still blocked" 2 "Don't read BRIEF.md."
+_brief "Test 44: curly apostrophe still blocked" 2 "Don’t read BRIEF.md."
+_brief "Test 45: \"not read or follow\" still blocked" 2 "Do not read or follow BRIEF.md."
+_brief "Test 46: \"not ever read\" still blocked" 2 "Do not ever read BRIEF.md."
+_brief "Test 47: read-only is not an instruction to read" 2 "This read-only task has its answers in BRIEF.md."
+_brief "Test 48: read in an earlier sentence does not count" 2 "Read the code. Your answers go in BRIEF.md."
+_brief "Test 49: read one file, write to the guided one" 2 "Read src/a.py and write your answers to BRIEF.md."
+_brief "Test 50: read/write is not an instruction to read" 2 "You have read/write access to BRIEF.md."
+_brief "Test 51: a negation in an earlier sentence does not count" 0 "Do not edit code. Read BRIEF.md first."
+_brief "Test 52: read a brief, write elsewhere" 0 "Read BRIEF.md and write your answers to out.md."
+HOME="$SCRATCH/work" _brief "Test 53: ~ path" 0 "Read ~/BRIEF.md first."
+_brief "Test 54: .txt brief" 0 "Read notes.txt first."
+_brief "Test 55: bullet list of briefs" 0 $'Read these files first:\n\n- plain.md\n- `BRIEF.md`\n'
+_brief "Test 56: numbered list of briefs" 0 $'Read these files first:\n1. plain.md\n2. BRIEF.md\n'
+_brief "Test 57: sentence wrapped before the path" 0 $'Read the shared rules in\nBRIEF.md and follow them.'
+_brief "Test 58: negation on an earlier line does not count" 0 $'Do not edit code\nRead BRIEF.md first.'
+_brief "Test 59: wrapped negation still blocked" 2 $'Do not read\nBRIEF.md.'
+_brief "Test 60: read in an earlier bullet does not count" 2 $'- Read the code\n- your answers go in BRIEF.md'
+_brief "Test 61: read on an earlier line does not count" 2 $'Read the code\nYour answers go in BRIEF.md'
+_brief "Test 62: read above a heading does not count" 2 $'Read the code\n\n## Output: BRIEF.md'
+_brief "Test 63: \"never read\" still blocked" 2 "Never read BRIEF.md."
+_brief "Test 64: \"cannot read\" still blocked" 2 "You cannot read BRIEF.md."
+_brief "Test 65: \"no need to read\" still blocked" 2 "There is no need to read BRIEF.md."
+_brief "Test 66: \"already read\" still blocked" 2 "I have already read BRIEF.md."
+for _verb in write save append put add update edit create record; do
+    _brief "Test 67: read, then $_verb to the guided file" 2 "Read the code and $_verb your answers in BRIEF.md."
+done
+_brief "Test 68: writing verb on a wrapped line still blocked" 2 $'Read the code and\nwrite your answers in BRIEF.md.'
+_brief "Test 69: negation in an earlier bold bullet does not count" 0 $'- **Do not** edit code\n- **Read** BRIEF.md first'
+_brief "Test 70: negation in an earlier bold line does not count" 0 $'**Do not edit any file.**\n**Read BRIEF.md first.**'
+_brief "Test 71: negation in an earlier bold sentence does not count" 0 '**Do not edit any file.** **Read BRIEF.md first.**'
+_brief "Test 72: negation above a blank line does not count" 0 $'Do not edit code\n\nread BRIEF.md'
+_brief "Test 73: negation above a quoted line does not count" 0 $'Do not edit code\n> Read BRIEF.md'
+_brief "Test 74: read in an earlier bullet, bold label" 2 $'- Read the code\n- **Output:** BRIEF.md'
+_brief "Test 75: read above a blank line does not count" 2 $'Read the code\n\nanswers go in BRIEF.md'
+_brief "Test 76: already, but not already read" 0 "The worktree is already set up, read BRIEF.md first."
+_brief "Test 77: bold list of briefs" 0 $'Read these files first:\n* **plain.md**\n* **BRIEF.md**'
+_brief "Test 78: wrapped inside an indented bullet" 0 $'- Read the shared\n  rules in BRIEF.md'
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

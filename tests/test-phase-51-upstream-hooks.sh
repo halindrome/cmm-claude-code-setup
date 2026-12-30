@@ -183,7 +183,7 @@ trap 'rm -rf "$SCRATCH1" "$SCRATCH3"' EXIT
     cd "$SCRATCH3"
     git init -q
     git commit --allow-empty -q -m init
-    echo n | bash "$SETUP" --project --yes --skip-context-mode
+    echo n | bash "$SETUP" --project --yes --skip-mcp-check --skip-context-mode
 ) >"$SCRATCH3/setup.out" 2>&1 || true
 
 SETTINGS3="$SCRATCH3/.claude/settings.json"

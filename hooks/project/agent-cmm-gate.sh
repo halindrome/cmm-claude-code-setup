@@ -1,6 +1,6 @@
 #!/bin/bash
 # agent-cmm-gate.sh — PreToolUse:Agent hook (ensures agents use CMM tools)
-# BLOCKING: exits 2 if agent prompt lacks CMM keywords, 0 if present or exempt.
+# BLOCKING: exits 2 if the agent prompt, and any brief it says to read, lacks CMM keywords; 0 if present or exempt.
 # Also holds the spawn (up to 45 s) while the session-start background index runs.
 #
 # Install: cp hooks/project/agent-cmm-gate.sh .claude/hooks/ && chmod +x .claude/hooks/agent-cmm-gate.sh
@@ -208,6 +208,42 @@ fi
 
 # --- Keyword Check: CMM tool function names ---
 if echo "$PROMPT" | grep -qiE "$KEYWORDS"; then
+  exit 0
+fi
+
+# --- Guidance in a brief the prompt tells the agent to read ---
+# A coordinator writes the shared rules once ("Read /x/BRIEF.md first and follow
+# it"). The agent gets them there, so apply the same test to that file. The path
+# must come after "read" or "follow" in the same sentence, with no negation before
+# it and no writing verb between. shortcut: word match, not a parser; an unusual
+# phrasing is blocked and needs the preamble pasted.
+_BRIEF=$(echo "$INPUT" | GATE_KW="$KEYWORDS" python3 -c '
+import json, os, re, sys
+d = json.load(sys.stdin)
+prompt, cwd = d["tool_input"]["prompt"], d.get("cwd") or os.getcwd()
+kw = re.compile(os.environ["GATE_KW"], re.I)
+# A sentence ends at punctuation or a line break. It runs on over a break only if
+# the next line starts with a path (a list of briefs) or a lowercase word (a wrap).
+path = r"[\w~./@+-]+\.(?:md|txt)\b"
+prompt = re.sub(r"(?m)^(\s*)\d+[.)]\s", r"\1- ", prompt)
+end = re.compile(r"[.;!?]\**\s|\n(?!\s*(?:[-*+]\s+)?[^\w\s]*" + path + r"| *[a-z])")
+ends = [0] + [e.end() for e in end.finditer(prompt)]
+for m in re.finditer(path, prompt):
+    before = prompt[max(e for e in ends if e <= m.start()):m.start()]
+    if re.search(r"\b(?:not|never|cannot|already read|no need)\b|n[^\w\s]t\b", before, re.I):
+        continue
+    verb = re.search(r".*(?<![\w-])(?:read|follow)(?![\w/-])(.*)", before, re.I | re.S)
+    if not verb or re.search(r"\b(?:write|save|append|put|add|update|edit|create|record)\b", verb[1], re.I):
+        continue
+    p = os.path.join(cwd, os.path.expanduser(m.group(0)))
+    if os.path.isfile(p):
+        with open(p, errors="ignore") as f:
+            if kw.search(f.read(1 << 20)):
+                print(p)
+                sys.exit()
+' 2>/dev/null)
+if [ -n "$_BRIEF" ]; then
+  echo "CMM note: the prompt sends the agent to a file that carries the CMM guidance ($_BRIEF)."
   exit 0
 fi
 
