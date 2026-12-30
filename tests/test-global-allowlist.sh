@@ -69,10 +69,12 @@ rm -rf "$T"
 
 # --- Test 5: merged detection — global allowlist satisfies project preflight ---
 echo "--- Test 5: global allowlist satisfies project preflight (no false 'not allowlisted') ---"
-T=$(mktemp -d); CFG="$T/cfg"; PROJ="$T/proj"; mkdir -p "$CFG" "$PROJ"
+T=$(mktemp -d); CFG="$T/cfg"; PROJ="$T/proj"; mkdir -p "$CFG" "$PROJ" "$T/bin"
+# Preflight stops when CMM is not installed, so give it a stub binary.
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/codebase-memory-mcp"; chmod +x "$T/bin/codebase-memory-mcp"
 CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --global --yes --skip-mcp-check --skip-statusline >/dev/null 2>&1 || true
 ( cd "$PROJ" && git init -q && git config user.email t@t.co && git config user.name t && git commit --allow-empty -qm i ) >/dev/null 2>&1
-( cd "$PROJ" && CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --project --dry-run --skip-statusline --no-migrate >/tmp/_gal_pf 2>&1 ) || true
+( cd "$PROJ" && PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$CFG" bash "$SETUP" --project --dry-run --skip-statusline --no-migrate >/tmp/_gal_pf 2>&1 ) || true
 _chk "preflight recognizes global allowlist" "grep -qiE 'CMM tools allowlisted|already' /tmp/_gal_pf && ! grep -qi 'CMM tools not allowlisted' /tmp/_gal_pf"
 rm -rf "$T"; rm -f /tmp/_gal_pf
 
