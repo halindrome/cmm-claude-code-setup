@@ -281,7 +281,8 @@ if [ "$TOOL_NAME" = "Bash" ]; then
   # only if the uncut command ($2, redirections removed) is clean as well:
   #   cat apps/x/README.md 2>/dev/null; grep -rn foo src/
   # Still blocked, use Read: document reads in a loop or conditional, after an env
-  # prefix, with a trailing comment, or with a non-numeric option value.
+  # prefix, with a trailing comment, with a non-numeric option value, or piped to a
+  # grep whose pattern names a source dir.
   _bnav_same_command() {
     command -v python3 >/dev/null 2>&1 || {
       # Without python3, keep the old whole-line test (over-blocks, never under).
@@ -323,7 +324,12 @@ def reads_docs(x):
 head, _, full = sys.stdin.read().partition("\0")
 hits = [x for x in split(head) if verb.search(x) and path.search(x)]
 if hits and all(reads_docs(x) for x in hits):
-    full = re.sub(r"(?:(?<!\S)\d+|&)?>{1,2}[|&]?\s*(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|<>()]*)", " ", full)
+    # Quoted strings match first and are kept, so a > inside one is not a redirect.
+    # A stray quote (a comment, a here-doc) can still mispair them, so a "target"
+    # holding a navigation verb is kept too.
+    full = re.sub(r"\\.|\x22(?:\\.|[^\x22\\])*\x22|\x27[^\x27]*\x27"
+                  r"|((?:(?<!\S)\d+|&)?>{1,2}[|&]?\s*(?:\x22[^\x22`]*\x22|\x27[^\x27]*\x27|[^\s;&|<>()\x22\x27`]*))",
+                  lambda m: " " if m.group(1) and not verb.search(m.group(1)) else m.group(0), full, flags=re.S)
     hits = [x for x in split(full) if verb.search(x) and path.search(x) and not reads_docs(x)]
 sys.exit(0 if hits else 1)'
   }

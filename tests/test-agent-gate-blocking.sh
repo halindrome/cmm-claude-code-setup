@@ -144,10 +144,10 @@ printf '{"tool_name":"Agent","tool_input":{"subagent_type":"dirflow:impl","promp
 if [ "$actual" -eq 2 ]; then echo "PASS: Test 23: same type without --plugin-dir blocked"; PASS=$((PASS+1))
 else echo "FAIL: Test 23: same type without --plugin-dir blocked (got $actual)"; FAIL=$((FAIL+1)); fi
 
-# --- Only the definition Claude Code loads counts (test 24-33) ---
+# --- Only the definition Claude Code loads counts (test 24-34) ---
 # Observed 2026-12-30: a cached agent-flow 0.1.4 with guidance exempted spawns of
 # the newer version that had none.
-echo "--- Test 24-33: a copy that is not loaded does not count ---"
+echo "--- Test 24-34: a copy that is not loaded does not count ---"
 bareplugin() { mkplugin "$1" "$2" "$3"; printf -- "$BARE" "$3" > "$1/agents/$3.md"; }
 _dirspawn() {  # label, expected, subagent_type, plugin dir
     local actual=0
@@ -175,6 +175,7 @@ bareplugin "$SCRATCH/cache-bare" sub impl; mkplugin "$SCRATCH/mktsub/plugins/sub
 mkplugin "$SCRATCH/cache-gone" gone impl
 mkplugin "$SCRATCH/cache-gh" gh impl;     bareplugin "$SCRATCH/mktgh" gh impl;           mkmarket "$SCRATCH/mktgh" gh ./
 mkplugin "$SCRATCH/scoped" scoped impl;   mkplugin "$SCRATCH/ours" ours impl
+mkplugin "$SCRATCH/dup1" dup impl;        bareplugin "$SCRATCH/dup2" dup impl
 python3 - "$SCRATCH" "$CLAUDE_CONFIG_DIR/plugins" "$PROJ" <<'PY'
 import json, sys
 s, d, proj = sys.argv[1:]
@@ -183,6 +184,7 @@ json.dump({"version": 2, "plugins": {
     "live@mlive": inst("cache-old"), "sub@msub": inst("cache-bare"), "gone@mgone": inst("cache-gone"),
     "gh@mgh": inst("cache-gh"), "scoped@m": inst("scoped", scope="project", projectPath=f"{s}/elsewhere"),
     "ours@m": inst("ours", scope="project", projectPath=proj),
+    "dup@m1": inst("dup1"), "dup@m2": inst("dup2"),
 }}, open(f"{d}/installed_plugins.json", "w"))
 mk = lambda kind, p: {"source": {"source": kind, "path": f"{s}/{p}"}, "installLocation": f"{s}/{p}"}
 json.dump({"mlive": mk("directory", "mktlive"), "msub": mk("directory", "mktsub"),
@@ -195,6 +197,7 @@ _def "Test 28: missing directory-marketplace source falls back to installPath" 0
 _def "Test 29: non-directory marketplace uses installPath" 0 gh:impl
 _def "Test 30: install scoped to another project is ignored" 2 scoped:impl
 _def "Test 33: install scoped to this project counts" 0 ours:impl
+_def "Test 34: with two installs, both must carry the guidance" 2 dup:impl
 printf -- "$GUIDED" plain > "$CLAUDE_CONFIG_DIR/agents/plain.md"
 _def "Test 31: unguided project definition shadows a guided global one" 2 plain
 

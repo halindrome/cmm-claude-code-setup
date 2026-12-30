@@ -455,6 +455,11 @@ done <<'C27EOF'
 2|cat apps/webapp/CLAUDE.md 2>/dev/null src/main.py
 2|cat apps/webapp/CLAUDE.md &>/dev/null; grep -rn foo src/ 2>/dev/null
 2|cat apps/webapp/CLAUDE.md @P@@P@ grep -rn foo src/
+2|cat apps/webapp/CLAUDE.md; echo "==>"; cat "src/main.py"
+2|cat apps/webapp/CLAUDE.md; echo '->'; grep -rn 'foo' src/
+2|cat apps/webapp/CLAUDE.md; echo a > "$(cat src/main.py)"
+0|cat apps/webapp/CLAUDE.md; echo "==>"; cat "apps/webapp/README.md"
+0|cat apps/webapp/CLAUDE.md > "$OUT"
 2|cat apps/webapp/CLAUDE.md > >(grep foo src/main.py)
 2|cat apps/webapp/CLAUDE.md; cat src/main.py
 2|cat apps/{main.ts,README.md} src/x
@@ -464,6 +469,8 @@ done <<'C27EOF'
 2|grep -rn foo apps/webapp/CLAUDE.md
 2|find apps/ -name CLAUDE.md
 C27EOF
+_assert_exit "c27: apostrophe in a comment does not hide a later source read" 2 \
+    "$(_c25_json $'cat apps/webapp/CLAUDE.md\n# don\'t stop\necho \'==>\'; cat src/main.py; echo \'done\'')"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
