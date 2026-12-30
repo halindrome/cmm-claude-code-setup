@@ -177,7 +177,7 @@ for bad in grep '⚠' stale building; do
   printf '%s' "$CTX" | grep -qiF "$bad" && _fail "5c: injection contains '$bad'" || _pass "5c: injection free of '$bad'"
 done
 printf '%s' "$CTX" | grep -qF "ctx_execute" && _pass "5d: ctx line present when context-mode is installed" || _fail "5d: ctx line missing"
-for s in "Invoke Skill('cmm-rules')" "Invoke Skill('ctx-rules')"; do
+for s in "If you have the Skill tool:" "Invoke Skill('cmm-rules')" "Invoke Skill('ctx-rules')"; do
   printf '%s' "$CTX" | grep -qF "$s" && _pass "5f: emitted output has $s" || _fail "5f: emitted output lacks $s"
 done
 rm -f "$CTX_SENTINEL"
