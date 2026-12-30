@@ -213,8 +213,10 @@ fi
 
 # --- Guidance in a brief the prompt tells the agent to read ---
 # A coordinator writes the shared rules once ("Read /x/BRIEF.md first and follow
-# it"). The agent gets them there, so apply the same test to that file. Only a
-# .md/.txt path after "read" or "follow" on the same line counts, not any mention.
+# it"). The agent gets them there, so apply the same test to that file. The path
+# must come after "read" or "follow" in the same sentence, with no negation before
+# it and no writing verb between. shortcut: word match, not a parser; an unusual
+# phrasing is blocked and needs the preamble pasted.
 _BRIEF=$(echo "$INPUT" | GATE_KW="$KEYWORDS" python3 -c '
 import json, os, re, sys
 d = json.load(sys.stdin)
@@ -222,8 +224,11 @@ prompt, cwd = d["tool_input"]["prompt"], d.get("cwd") or os.getcwd()
 kw = re.compile(os.environ["GATE_KW"], re.I)
 for line in prompt.splitlines():
     for m in re.finditer(r"[\w~./@+-]+\.(?:md|txt)\b", line):
-        verbs = re.findall(r"\b(not |never |n.t )?(?:read|follow)\b", line[:m.start()], re.I)
-        if not verbs or verbs[-1]:
+        before = re.split(r"[.;!?]\s", line[:m.start()])[-1]
+        if re.search(r"\b(?:not|never)\b|n[^\w\s]t\b", before, re.I):
+            continue
+        verb = re.search(r".*(?<![\w-])(?:read|follow)(?![\w/-])(.*)", before, re.I)
+        if not verb or re.search(r"\b(?:write|save|append|put|add|update|edit|create|record)\b", verb[1], re.I):
             continue
         p = os.path.join(cwd, os.path.expanduser(m.group(0)))
         if os.path.isfile(p):

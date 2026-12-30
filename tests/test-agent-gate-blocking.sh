@@ -201,7 +201,7 @@ _def "Test 34: with two installs, both must carry the guidance" 2 dup:impl
 printf -- "$GUIDED" plain > "$CLAUDE_CONFIG_DIR/agents/plain.md"
 _def "Test 31: unguided project definition shadows a guided global one" 2 plain
 
-echo "--- Tests 35-42: guidance in a brief the prompt says to read ---"
+echo "--- Tests 35-54: guidance in a brief the prompt says to read ---"
 mkdir -p "$SCRATCH/work"
 echo "Use search_graph and trace_path." > "$SCRATCH/work/BRIEF.md"
 echo "Be brief." > "$SCRATCH/work/plain.md"
@@ -218,6 +218,19 @@ _brief "Test 40: told not to read it still blocked" 2 "Do not read BRIEF.md."
 _brief "Test 41: second file named is the guided one" 0 "Read plain.md, then BRIEF.md."
 _brief "Test 42: \$( ) in a path is not run" 2 "Read \$(touch $SCRATCH/pwned).md first."
 [ ! -e "$SCRATCH/pwned" ] || { echo "FAIL: Test 42 executed prompt text"; FAIL=$((FAIL+1)); }
+cp "$SCRATCH/work/BRIEF.md" "$SCRATCH/work/notes.txt"
+_brief "Test 43: \"Don't read\" still blocked" 2 "Don't read BRIEF.md."
+_brief "Test 44: curly apostrophe still blocked" 2 "Don’t read BRIEF.md."
+_brief "Test 45: \"not read or follow\" still blocked" 2 "Do not read or follow BRIEF.md."
+_brief "Test 46: \"not ever read\" still blocked" 2 "Do not ever read BRIEF.md."
+_brief "Test 47: read-only is not an instruction to read" 2 "This read-only task has its answers in BRIEF.md."
+_brief "Test 48: read in an earlier sentence does not count" 2 "Read the code. Your answers go in BRIEF.md."
+_brief "Test 49: read one file, write to the guided one" 2 "Read src/a.py and write your answers to BRIEF.md."
+_brief "Test 50: read/write is not an instruction to read" 2 "You have read/write access to BRIEF.md."
+_brief "Test 51: a negation in an earlier sentence does not count" 0 "Do not edit code. Read BRIEF.md first."
+_brief "Test 52: read a brief, write elsewhere" 0 "Read BRIEF.md and write your answers to out.md."
+HOME="$SCRATCH/work" _brief "Test 53: ~ path" 0 "Read ~/BRIEF.md first."
+_brief "Test 54: .txt brief" 0 "Read notes.txt first."
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
