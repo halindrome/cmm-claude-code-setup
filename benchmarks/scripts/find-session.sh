@@ -36,7 +36,7 @@ fi
 if [ -n "$AFTER_TS" ]; then
   FILTERED=""
   while IFS= read -r f; do
-    MTIME=$(stat -f '%m' "$f" 2>/dev/null || stat -c '%Y' "$f" 2>/dev/null)
+    MTIME=$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null)
     if [ -n "$MTIME" ] && [ "$MTIME" -gt "$AFTER_TS" ]; then
       FILTERED="${FILTERED}${f}"$'\n'
     fi

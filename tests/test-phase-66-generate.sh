@@ -195,11 +195,12 @@ _assert_grep "T2: generated file contains VBW base body text" \
 # T3 — SHA match → no regen (file mtime unchanged)
 # -----------------------------------------------------------------------
 echo "--- T3: SHA match suppresses regen (idempotent) ---"
-# Record mtime before second run
-mtime_before=$(stat -f '%m' "$GEN" 2>/dev/null || stat -c '%Y' "$GEN" 2>/dev/null)
+# Record mtime before second run. GNU stat first: on Linux `stat -f` succeeds and
+# prints filesystem info, which changes between calls.
+mtime_before=$(stat -c '%Y' "$GEN" 2>/dev/null || stat -f '%m' "$GEN" 2>/dev/null)
 sleep 1
 _run_hook >/dev/null 2>&1 || true
-mtime_after=$(stat -f '%m' "$GEN" 2>/dev/null || stat -c '%Y' "$GEN" 2>/dev/null)
+mtime_after=$(stat -c '%Y' "$GEN" 2>/dev/null || stat -f '%m' "$GEN" 2>/dev/null)
 
 if [ "$mtime_before" = "$mtime_after" ]; then
     _pass "T3: No regen when SHAs match (mtime unchanged)"

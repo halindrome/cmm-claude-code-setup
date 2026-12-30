@@ -91,7 +91,7 @@ fb111a168a374caaa4d73c24681c478cbf361b87721b5b3c0d57bc186c980227  tests/test-pha
 3b0d9cd35a2a87a4f67b69632872b737e3f997ffb3aa62e904011fe452421ef4  tests/test-phase-62-mcp-grants.sh
 d461fd97a9d251aed8c17c949759ef06613e5e51ab043451f164b34bfa68b0f3  tests/test-phase-63-rule-refresh.sh
 a6680dbe6fb00757c1dd10f0f427c06e7dd850301c66bf86782cfe7537b2136b  tests/test-phase-66-delta-format.sh
-3b698cedaeb488ea1638c3eb1cd805b7fb81089e5fc2b925ea79322ff199fec9  tests/test-phase-66-generate.sh
+c881cc88ecad31d53ba6a93b1085a8f31db647052647d4b4415d379e9edc0521  tests/test-phase-66-generate.sh
 a9ec583a6ca1f820cf4a1c7fc0ec8b91ce27dc61e3ea75f6ec08142ae2c88078  tests/test-phase-66-install-scope.sh
 bc05991b2557b424d84c267fb94f9ada87a7be28e8e580624fadcc6661d1a237  tests/test-phase-66-resolver.sh
 72d1fe8acdb71b03de3999dcd4028072d5def64ca8bb6797358dc64a59d00587  tests/test-project-root-lib.sh
