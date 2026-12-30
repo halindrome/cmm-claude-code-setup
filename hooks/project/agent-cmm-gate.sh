@@ -222,20 +222,25 @@ import json, os, re, sys
 d = json.load(sys.stdin)
 prompt, cwd = d["tool_input"]["prompt"], d.get("cwd") or os.getcwd()
 kw = re.compile(os.environ["GATE_KW"], re.I)
-for line in prompt.splitlines():
-    for m in re.finditer(r"[\w~./@+-]+\.(?:md|txt)\b", line):
-        before = re.split(r"[.;!?]\s", line[:m.start()])[-1]
-        if re.search(r"\b(?:not|never)\b|n[^\w\s]t\b", before, re.I):
-            continue
-        verb = re.search(r".*(?<![\w-])(?:read|follow)(?![\w/-])(.*)", before, re.I)
-        if not verb or re.search(r"\b(?:write|save|append|put|add|update|edit|create|record)\b", verb[1], re.I):
-            continue
-        p = os.path.join(cwd, os.path.expanduser(m.group(0)))
-        if os.path.isfile(p):
-            with open(p, errors="ignore") as f:
-                if kw.search(f.read(1 << 20)):
-                    print(p)
-                    sys.exit()
+# A sentence ends at punctuation or a line break. It runs on over a break only if
+# the next line starts with a path (a list of briefs) or a lowercase word (a wrap).
+path = r"[\w~./@+-]+\.(?:md|txt)\b"
+prompt = re.sub(r"(?m)^(\s*)\d+[.)]\s", r"\1- ", prompt)
+end = re.compile(r"[.;!?]\**\s|\n(?!\s*(?:[-*+]\s+)?[^\w\s]*" + path + r"| *[a-z])")
+ends = [0] + [e.end() for e in end.finditer(prompt)]
+for m in re.finditer(path, prompt):
+    before = prompt[max(e for e in ends if e <= m.start()):m.start()]
+    if re.search(r"\b(?:not|never|cannot|already read|no need)\b|n[^\w\s]t\b", before, re.I):
+        continue
+    verb = re.search(r".*(?<![\w-])(?:read|follow)(?![\w/-])(.*)", before, re.I | re.S)
+    if not verb or re.search(r"\b(?:write|save|append|put|add|update|edit|create|record)\b", verb[1], re.I):
+        continue
+    p = os.path.join(cwd, os.path.expanduser(m.group(0)))
+    if os.path.isfile(p):
+        with open(p, errors="ignore") as f:
+            if kw.search(f.read(1 << 20)):
+                print(p)
+                sys.exit()
 ' 2>/dev/null)
 if [ -n "$_BRIEF" ]; then
   echo "CMM note: the prompt sends the agent to a file that carries the CMM guidance ($_BRIEF)."
