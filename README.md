@@ -171,7 +171,7 @@ Claude runs a command
   -> Without Context Mode: uses Bash (full output enters context)
 
 Claude spawns a subagent
-  -> agent-cmm-gate.sh checks prompt for CMM keywords (or ctx_* keywords if Context Mode in use)
+  -> agent-cmm-gate.sh checks prompt, and any brief it says to read, for CMM keywords (or ctx_* keywords if Context Mode in use)
   -> Missing? BLOCKED with copy-paste instructions
   -> Present? Allowed
 

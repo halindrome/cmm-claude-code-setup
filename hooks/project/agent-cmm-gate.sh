@@ -1,6 +1,6 @@
 #!/bin/bash
 # agent-cmm-gate.sh — PreToolUse:Agent hook (ensures agents use CMM tools)
-# BLOCKING: exits 2 if agent prompt lacks CMM keywords, 0 if present or exempt.
+# BLOCKING: exits 2 if the agent prompt, and any brief it says to read, lacks CMM keywords; 0 if present or exempt.
 # Also holds the spawn (up to 45 s) while the session-start background index runs.
 #
 # Install: cp hooks/project/agent-cmm-gate.sh .claude/hooks/ && chmod +x .claude/hooks/agent-cmm-gate.sh
@@ -208,6 +208,32 @@ fi
 
 # --- Keyword Check: CMM tool function names ---
 if echo "$PROMPT" | grep -qiE "$KEYWORDS"; then
+  exit 0
+fi
+
+# --- Guidance in a brief the prompt tells the agent to read ---
+# A coordinator writes the shared rules once ("Read /x/BRIEF.md first and follow
+# it"). The agent gets them there, so apply the same test to that file. Only a
+# .md/.txt path after "read" or "follow" on the same line counts, not any mention.
+_BRIEF=$(echo "$INPUT" | GATE_KW="$KEYWORDS" python3 -c '
+import json, os, re, sys
+d = json.load(sys.stdin)
+prompt, cwd = d["tool_input"]["prompt"], d.get("cwd") or os.getcwd()
+kw = re.compile(os.environ["GATE_KW"], re.I)
+for line in prompt.splitlines():
+    for m in re.finditer(r"[\w~./@+-]+\.(?:md|txt)\b", line):
+        verbs = re.findall(r"\b(not |never |n.t )?(?:read|follow)\b", line[:m.start()], re.I)
+        if not verbs or verbs[-1]:
+            continue
+        p = os.path.join(cwd, os.path.expanduser(m.group(0)))
+        if os.path.isfile(p):
+            with open(p, errors="ignore") as f:
+                if kw.search(f.read(1 << 20)):
+                    print(p)
+                    sys.exit()
+' 2>/dev/null)
+if [ -n "$_BRIEF" ]; then
+  echo "CMM note: the prompt sends the agent to a file that carries the CMM guidance ($_BRIEF)."
   exit 0
 fi
 

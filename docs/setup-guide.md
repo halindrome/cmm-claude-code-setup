@@ -598,7 +598,7 @@ Claude needs a function
   -> Gets source code + metadata without reading the entire file
 
 Claude spawns a subagent
-  -> agent-cmm-gate.sh checks prompt for CMM tool instructions
+  -> agent-cmm-gate.sh checks prompt, and any brief it says to read, for CMM tool instructions
   -> Missing? BLOCKED with instructions to add
   -> Present? Allowed
 

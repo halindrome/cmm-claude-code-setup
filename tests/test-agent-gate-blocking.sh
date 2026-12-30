@@ -201,6 +201,24 @@ _def "Test 34: with two installs, both must carry the guidance" 2 dup:impl
 printf -- "$GUIDED" plain > "$CLAUDE_CONFIG_DIR/agents/plain.md"
 _def "Test 31: unguided project definition shadows a guided global one" 2 plain
 
+echo "--- Tests 35-42: guidance in a brief the prompt says to read ---"
+mkdir -p "$SCRATCH/work"
+echo "Use search_graph and trace_path." > "$SCRATCH/work/BRIEF.md"
+echo "Be brief." > "$SCRATCH/work/plain.md"
+_brief() { # <label> <exit> <prompt>
+    _assert_exit "$1" "$2" "$(jq -cn --arg p "$3 Trace the function that computes this in the module." --arg d "$SCRATCH/work" \
+        '{tool_name:"Agent",cwd:$d,tool_input:{subagent_type:"general-purpose",prompt:$p}}')"
+}
+_brief "Test 35: guided brief, absolute path" 0 "Read $SCRATCH/work/BRIEF.md first and follow it."
+_brief "Test 36: guided brief, relative path in backticks" 0 'Follow the rules in `BRIEF.md`.'
+_brief "Test 37: brief without guidance still blocked" 2 "Read $SCRATCH/work/plain.md first."
+_brief "Test 38: missing brief still blocked" 2 "Read $SCRATCH/work/gone.md first."
+_brief "Test 39: guided file only mentioned still blocked" 2 "Write your answers to $SCRATCH/work/BRIEF.md."
+_brief "Test 40: told not to read it still blocked" 2 "Do not read BRIEF.md."
+_brief "Test 41: second file named is the guided one" 0 "Read plain.md, then BRIEF.md."
+_brief "Test 42: \$( ) in a path is not run" 2 "Read \$(touch $SCRATCH/pwned).md first."
+[ ! -e "$SCRATCH/pwned" ] || { echo "FAIL: Test 42 executed prompt text"; FAIL=$((FAIL+1)); }
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1
