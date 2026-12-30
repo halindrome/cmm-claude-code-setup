@@ -431,6 +431,30 @@ _assert_exit "c26: backslash line continuation stays one command" 2 \
 _assert_exit "c26: backslash-escaped | is not a command boundary" 2 \
     "$(_c25_json 'grep -rn foo\|bar src/')"
 
+# --- c27: reading documents under a source dir is not code search ---
+# Observed 2026-12-30 (erdman-oee): 42 of 58 implementer subagents were blocked
+# reading apps/webapp/CLAUDE.md, and some then learned to append "# cmm-exempt".
+echo "--- Test c27: document reads under source dirs ---"
+while IFS='|' read -r _exp _cmd; do
+    _cmd="${_cmd//@P@/|}"
+    _assert_exit "c27: $_cmd -> $_exp" "$_exp" "$(_c25_json "$_cmd")"
+done <<'C27EOF'
+0|cat .claude/agent-flow/workspace.md apps/webapp/CLAUDE.md
+0|cat apps/webapp/CLAUDE.md; git -C apps/webapp branch -a
+0|cat "apps/web app/README.md" 2>/dev/null
+0|( head -n 20 apps/webapp/package.json )
+0|cat apps/webapp/CLAUDE.md @P@ grep -n Testing
+0|wc -l apps/*/CLAUDE.md
+2|cat apps/webapp/CLAUDE.md src/main.py
+2|cat apps/webapp/CLAUDE.md; cat src/main.py
+2|cat apps/{main.ts,README.md} src/x
+2|cat apps/webapp/CLAUDE.md $(ls src/*.py)
+2|cat apps/webapp/CLAUDE.md $F
+2|cat src/README.md.py
+2|grep -rn foo apps/webapp/CLAUDE.md
+2|find apps/ -name CLAUDE.md
+C27EOF
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

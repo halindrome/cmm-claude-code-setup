@@ -272,6 +272,11 @@ if [ "$TOOL_NAME" = "Bash" ]; then
   #   bash ~/Sources/claude-qa-manager/lib/set-phase.sh $S merging; cat panel-models.json
   # blocked as code search (`lib/` from the script being RUN, `cat` from a JSON
   # read), and so did the `( cd $S; … )` rewrite cwd-guard had recommended.
+  #
+  # Reading a document is not code search: cat/head/tail/wc whose every file
+  # argument is Markdown, JSON, YAML… passes, as the rules promise. grep/rg/find
+  # stay gated (search_code covers .md), and so does any argument that is not
+  # plainly a document (a source file, a variable, a substitution).
   _bnav_same_command() {
     command -v python3 >/dev/null 2>&1 || {
       # Without python3, keep the old whole-line test (over-blocks, never under).
@@ -280,7 +285,7 @@ if [ "$TOOL_NAME" = "Bash" ]; then
       return
     }
     printf '%s' "$1" | python3 -c '
-import re, sys
+import re, shlex, sys
 s = sys.stdin.read(); segs = []; cur = ""; q = None; esc = False
 for ch in s:
     if esc:                               # \X outside quotes: X is literal
@@ -300,7 +305,16 @@ for ch in s:
 segs.append(cur)
 verb = re.compile(r"(^|[\s(])(grep|rg|find|cat|head|tail|wc)(\s|$)")
 path = re.compile(r"(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)")
-sys.exit(0 if any(verb.search(x) and path.search(x) for x in segs) else 1)'
+doc = re.compile(r"\.(md|mdx|markdown|txt|rst|json|jsonc|jsonl|ya?ml|toml|csv|log)$", re.I)
+def reads_docs(x):
+    if re.search(r"[<`]|\$\(", x): return False
+    try: w = shlex.split(x.strip(" \t()"))
+    except ValueError: return False
+    if not w or w[0] not in ("cat", "head", "tail", "wc"): return False
+    # Bare numbers are option values (head -n 20) or the fd left by a cut 2>.
+    files = [a for a in w[1:] if not a.startswith("-") and not a.isdigit()]
+    return bool(files) and all(doc.search(a) for a in files)
+sys.exit(0 if any(verb.search(x) and path.search(x) and not reads_docs(x) for x in segs) else 1)'
   }
   if _bnav_same_command "$BNAV_SCAN"; then
 
