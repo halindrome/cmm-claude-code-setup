@@ -524,7 +524,7 @@ J
 # pre-populated .mcp.json and sees context-mode configured; setup.sh
 # should therefore call merge_context_mode_hooks.
 (
-    cd "$C4_SCRATCH" && echo n | CLAUDE_CONFIG_DIR="$SETUP_CFG" bash "$SETUP" --project --yes
+    cd "$C4_SCRATCH" && echo n | CLAUDE_CONFIG_DIR="$SETUP_CFG" bash "$SETUP" --project --yes --skip-mcp-check
 ) >"$C4_SCRATCH/setup.out" 2>&1 || true
 
 C4_SETTINGS="$C4_SCRATCH/.claude/settings.json"

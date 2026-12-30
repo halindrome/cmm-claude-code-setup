@@ -122,7 +122,7 @@ echo n | bash "$SETUP" --project --yes --skip-mcp-check --skip-statusline --no-m
 _assert "--project keeps a git-tracked retired rule"     test -f .claude/rules/cmm-agent-preamble.md
 # Global: the retired rule is removed from the config dir's rules/.
 echo "old preamble rule" > "$CFG/rules/cmm-agent-preamble.md"
-(cd "$T" && echo n | bash "$SETUP" --global --yes --skip-statusline --no-migrate >/dev/null 2>&1)
+(cd "$T" && echo n | bash "$SETUP" --global --yes --skip-mcp-check --skip-statusline --no-migrate >/dev/null 2>&1)
 _assert "--global removes a retired rule copy"           test ! -e "$CFG/rules/cmm-agent-preamble.md"
 _assert "--global installs the preamble skill"           test -f "$CFG/skills/cmm-agent-preamble/SKILL.md"
 
