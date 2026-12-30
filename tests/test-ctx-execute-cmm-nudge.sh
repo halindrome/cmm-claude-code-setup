@@ -340,6 +340,44 @@ _assert_silent "cmm-exempt silences compound"           "$(_cj 'cd src && grep -
 _assert_silent "quoted grep inside ssh is remote"       "$(_cj "cd src && ssh host 'cd /opt && grep -rn MyFunc .'")"
 _assert_silent "simple block still writes no stdout"    "$(_cj 'grep -rn MyFunc src/')"
 
+echo "--- Whole-disk scans ---"
+# _lj <language> <code> [cwd] — any language; jq does the quoting.
+_lj() { jq -cn --arg l "$1" --arg c "$2" --arg d "${3:-$NONIDX}" \
+    '{tool_name:"mcp__plugin_context-mode_context-mode__ctx_execute",tool_input:{language:$l,code:$c},cwd:$d}'; }
+_assert_exit "find / blocks, repo not indexed"      2 "$(_lj shell 'find / -name Foo.pm 2>/dev/null')"
+_assert_exit "find ~ after another command blocks"  2 "$(_lj shell 'ls; find ~ -name x')"
+_assert_exit "find \$HOME blocks"                   2 "$(_lj shell 'find $HOME -name x')"
+_assert_exit "find / in \$( ) blocks"               2 "$(_lj shell 'f="$(find / -name x)"; echo $f')"
+_assert_exit "find / in local sh -c blocks"         2 "$(_lj shell 'bash -c "find / -name x"')"
+_assert_exit "local find / after an ssh blocks"     2 "$(_lj shell 'ssh host uptime; find / -name x')"
+_assert_exit "python subprocess find / blocks"      2 "$(_lj python 'import subprocess
+subprocess.run("find / -name x", shell=True)')"
+_assert_exit "python os.walk(/) blocks"             2 "$(_lj python 'import os
+for r in os.walk("/"): pass')"
+_assert_exit "batch find / blocks" 2 "$(jq -cn '{tool_name:"mcp__plugin_context-mode_context-mode__ctx_batch_execute",tool_input:{commands:[{label:"a",command:"ls"},{label:"b",command:"find / -name x"}]},cwd:"/tmp"}')"
+_assert_exit "find / inside ssh"                   0 "$(_lj shell "ssh host 'ls; find / -name x'")"
+_assert_exit "find / inside docker exec"           0 "$(_lj shell 'docker exec c sh -c "find / -name x"')"
+_assert_exit "find / behind a kubectl variable"    0 "$(_lj shell '$K exec p -- find / -name x')"
+_assert_exit "find / in an ssh heredoc"            0 "$(_lj shell "ssh host bash <<'E'
+find / -name x
+E")"
+_assert_exit "python find / over ssh"              0 "$(_lj python 'import subprocess
+K=["ssh","h"]
+subprocess.run([*K,"find / -name x"])')"
+_assert_exit "find / only mentioned in text"       0 "$(_lj shell 'echo "never run find / here"')"
+_assert_exit "find / in a comment"                 0 "$(_lj shell '# find / is slow
+ls')"
+_assert_exit "bounded find ~ -maxdepth 2"          0 "$(_lj shell 'find ~ -maxdepth 2 -name x')"
+_assert_exit "find in a named directory"           0 "$(_lj shell 'find /etc -name x')"
+_assert_exit "cmm-exempt allows a disk scan"       0 "$(_lj shell 'find / -name x  # cmm-exempt')"
+
+echo "--- Python source search warns ---"
+_PYS="import glob,re
+for f in glob.glob('$FIX/src/*.ts'):
+    re.search('MyFunc', open(f).read())"
+_assert_warn   "python glob + regex over source"    "$(_lj python "$_PYS" "$FIX")" 'MyFunc'
+_assert_silent "python search over non-code files"  "$(_lj python "${_PYS/\*.ts/*.log}" "$FIX")"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

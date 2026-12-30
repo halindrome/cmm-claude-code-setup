@@ -1,7 +1,8 @@
 #!/bin/bash
 # ctx-execute-cmm-nudge.sh — PreToolUse hook: hard-block source-code search laundered through ctx_execute in indexed CMM repos (plugin-form and MCP-server-form coverage).
 # BLOCKING: exits 2 when tool_input.code is an unambiguous grep/rg/ack/ag/ugrep/find-name against an indexed project path.
-# WARNING: a recursive search inside a compound or multi-line payload (cd X && grep -rn ...) exits 0 with an additionalContext advisory; anything else exits 0 silently.
+# BLOCKING: also exits 2 on a whole-disk scan of this machine (find /, find ~, os.walk('/')) in any language, indexed repo or not. Scans inside ssh or a container pass.
+# WARNING: a Python payload that searches source, or a recursive search inside a compound or multi-line payload (cd X && grep -rn ...) exits 0 with an additionalContext advisory; anything else exits 0 silently.
 #
 # Install: cp hooks/project/ctx-execute-cmm-nudge.sh .claude/hooks/ && chmod +x .claude/hooks/ctx-execute-cmm-nudge.sh
 # Register in .claude/settings.json (Phase 57 G3 — plugin-form FIRST, MCP-server-form second):
@@ -99,6 +100,83 @@ if not code.strip():
 # Exempt marker anywhere in code
 if '# cmm-exempt' in code:
     emit(tool_name, 'exempt', '', '', cwd)
+    sys.exit(0)
+
+# Whole-disk scan, in ANY language and inside strings (subprocess.run('find / ...')
+# is one quoted token to shlex). Checked before any project lookup: / is in no
+# project. Observed 2026-12-13: a subagent's find / -path ... ran 28 minutes for a
+# module that existed only in a container, and outlived the agent.
+_DISK = re.compile(r'(?:^|[^\w.-])find\s+(?:-[HLP]\s+)?(?:/|~/?|\x24HOME/?|\x24\{HOME\}/?|/Users/?)(?=[\s\x27\x22)]|$)'
+                   r'|os\.walk\(\s*[\x27\x22](?:/|~|/Users)/?[\x27\x22]'
+                   r'|Path\(\s*[\x27\x22](?:/|~|/Users)/?[\x27\x22]\s*\)\.r?glob|Path\.home\(\)\.r?glob')
+# Only a scan of THIS machine counts: the same find inside ssh or a container is
+# how you look for a file there (nearly all matches in a 170k-call replay).
+_REMOTE = re.compile(r'\b(?:ssh|docker|podman|nerdctl|kubectl|orb|lxc|vagrant)\b|\bexec\b.*\s--\s|^\s*\x24\w+\s', re.S)
+_RUNS = re.compile(r'\b(?:ba|z|da|k)?sh\s+-\w*c\b|\beval\b|\bsubprocess\b|\bos\.(?:system|popen)\b|\bexecSync\b|\bspawn|\bsystem\b')
+
+def _where(text, pos):
+    # Text of the simple command before pos, and whether pos is inside quotes.
+    q, start, k = '', 0, 0
+    while k < pos:
+        ch = text[k]
+        if ch == '\x5c' and q != '\x27':
+            k += 2
+            continue
+        if q:
+            if ch == q:
+                q = ''
+        elif ch in '\x27\x22':
+            q = ch
+        elif ch in ';&|\n':
+            start = k + 1
+        k += 1
+    return text[start:pos], bool(q)
+
+for _c in _cmds:
+    if '# cmm-exempt' in _c:
+        continue
+    for _m in _DISK.finditer(_c):
+        if 'find' in _m.group(0):
+            _at = _m.start() + _m.group(0).index('find')
+            _before, _quoted = _where(_c, _at)
+            # find ~ -maxdepth 2 is bounded: not a whole-disk scan.
+            if re.search(r'-maxdepth\s+[0-3]\b', _c[_m.end():].split('\n', 1)[0]):
+                continue
+            if _before.lstrip().startswith('#'):
+                continue
+            # A script builds its remote command anywhere above the call.
+            _shell = (ti.get('language') or 'shell') == 'shell'
+            if _REMOTE.search(_before if _shell else _c[:_at]):
+                continue
+            # The body of a heredoc fed to a remote shell.
+            if any(_REMOTE.search(_l) and '<<' in _l for _l in _c[:_at].split('\n')):
+                continue
+            # Quoted text is only a scan if something runs it (echo 'find / ...').
+            _runner = _before if _shell else _c
+            if _quoted and not _RUNS.search(_runner) and _c[_at - 1:_at] not in ('(', '\x60'):
+                continue
+        emit(tool_name, 'disk-scan', _m.group(0).strip(' \x27\x22(').strip(), '', cwd)
+        sys.exit(0)
+
+# A Python payload is not shell: the parser below would tokenize it as shell and
+# see nothing. Classify a source search -- file enumeration + a line regex + a
+# code-extension glob -- and hand its directory to the same target checks.
+if (ti.get('language') or '') == 'python':
+    _ENUM = re.compile(r'\b(?:glob\.i?glob|os\.walk|os\.scandir|os\.listdir|\.rglob|\.glob)\s*\(')
+    _RE = re.compile(r'\bre\.(?:search|findall|finditer|match|fullmatch|compile)\s*\(\s*r?([\x27\x22])(.+?)\1')
+    _EXT = re.compile(r'\*\.(\w+)[\x27\x22]|endswith\(\s*\(?\s*[\x27\x22]\.(\w+)[\x27\x22]')
+    _LIT = re.compile(r'[\x27\x22]((?:/|~/)[^\x27\x22\s]+)[\x27\x22]')
+    _PY_EXTS = {'go','py','js','jsx','ts','tsx','sh','bash','rs','java','rb','c','cc','cpp','h','hpp','swift','kt','php','cs','scala','lua','pl','pm','cgi','ex','exs','hs','dart','sql','vue','svelte','graphql','proto','ml'}
+    _rm = _RE.search(code)
+    _exts = {x for g in _EXT.findall(code) for x in g if x}
+    if _ENUM.search(code) and _rm and (_exts & _PY_EXTS):
+        for _p in _LIT.findall(code):
+            _d = os.path.expanduser(re.split(r'[*?\[]', _p, 1)[0])
+            _d = _d if os.path.isdir(_d) else os.path.dirname(_d)
+            if _d and _d != '/' and os.path.isdir(_d):
+                emit(tool_name, 'python-search', _rm.group(2), _d, cwd)
+                sys.exit(0)
+    emit(tool_name, 'other', '', '', cwd)
     sys.exit(0)
 
 # Conservative parser: reject any ambiguity -> kind 'other' (fail open)
@@ -408,9 +486,26 @@ case "$TOOL_NAME" in
     *) exit 0 ;;
 esac
 
+# A whole-disk scan is blocked wherever the session is, indexed or not: it is
+# never a code search, and with no timeout= it outlives the call.
+if [ "$KIND" = "disk-scan" ]; then
+    cat >&2 <<EOF
+[ctx-execute-cmm-nudge] BLOCKED -- whole-disk scan (${PATTERN_FIELD}).
+It walks every mounted filesystem, and a ctx_execute without timeout= sets no
+limit, so it keeps running after the call returns.
+- Source in a checkout: mcp__codebase-memory-mcp__search_code / search_graph.
+- An installed module: ask its runtime, e.g. perl -MFoo::Bar -e 'print \$INC{"Foo/Bar.pm"}'
+  or python3 -c 'import m; print(m.__file__)'.
+- A file inside a container: docker exec <container> ...
+- Otherwise scope it to a directory and pass timeout=. ('# cmm-exempt' if you must.)
+EOF
+    bash "$(dirname "${BASH_SOURCE[0]}")/track-hook-blocks.sh" "ctx_execute" 2>/dev/null || true
+    exit 2
+fi
+
 # Fail-open for anything other than a classified code-search kind
 case "$KIND" in
-    grep-family|find-name|compound-search) ;;
+    grep-family|find-name|compound-search|python-search) ;;
     *) exit 0 ;;
 esac
 
@@ -566,7 +661,7 @@ fi
 # --- Compound payload: warn, do not block ---
 # Delivered as additionalContext JSON on stdout: on exit 0, stderr never reaches
 # the model, so a stderr warning would be a warning nobody reads.
-if [ "$KIND" = "compound-search" ]; then
+if [ "$KIND" = "compound-search" ] || [ "$KIND" = "python-search" ]; then
     _MSG="[ctx-execute-cmm-nudge] This payload searches source in a CMM-indexed repo. Allowed, but the graph is usually faster and exact:
 ${FIRST_LINE}
 ${SECOND_LINE}

@@ -93,6 +93,8 @@ A git checkout **outside** the session root — a linked worktree (`../repo-wt/f
 
 The grep gates name the right project — and say when it has no index yet — when the search target is in another checkout.
 
+A file **outside every indexed project** (an installed library, a module inside a container, a system file) is neither a code search nor a disk search. Ask the runtime that owns it: `perl -MFoo::Bar -e 'print $INC{"Foo/Bar.pm"}'`, `python3 -c 'import m; print(m.__file__)'`, `docker exec <container> …`. Never run `find /` or `find ~` on this machine, even from a script: a `ctx_execute` without `timeout=` sets no limit, so the scan outlives the call. Observed 2026-12-13: a subagent's `find /` ran 28 minutes for a module that existed only in a container. `ctx-execute-cmm-nudge` blocks it.
+
 ### CMM vs. context-mode
 
 CMM indexes code symbols across sessions (persistent graph of functions/classes/modules). Context-mode captures tool output within one session (FTS5 search over Bash/Read/Grep results). Use CMM for "where is this function defined"; use `ctx_search` for "what did my last test run print".
