@@ -106,63 +106,200 @@ if '# cmm-exempt' in code:
 # is one quoted token to shlex). Checked before any project lookup: / is in no
 # project. Observed 2026-12-13: a subagent's find / -path ... ran 28 minutes for a
 # module that existed only in a container, and outlived the agent.
-_DISK = re.compile(r'(?:^|[^\w.-])find\s+(?:-[HLP]\s+)?(?:/|~/?|\x24HOME/?|\x24\{HOME\}/?|/Users/?)(?=[\s\x27\x22)]|$)'
-                   r'|os\.walk\(\s*[\x27\x22](?:/|~|/Users)/?[\x27\x22]'
-                   r'|Path\(\s*[\x27\x22](?:/|~|/Users)/?[\x27\x22]\s*\)\.r?glob|Path\.home\(\)\.r?glob')
-# Only a scan of THIS machine counts: the same find inside ssh or a container is
-# how you look for a file there (nearly all matches in a 170k-call replay).
-_REMOTE = re.compile(r'\b(?:ssh|docker|podman|nerdctl|kubectl|orb|lxc|vagrant)\b|\bexec\b.*\s--\s|^\s*\x24\w+\s', re.S)
-_RUNS = re.compile(r'\b(?:ba|z|da|k)?sh\s+-\w*c\b|\beval\b|\bsubprocess\b|\bos\.(?:system|popen)\b|\bexecSync\b|\bspawn|\bsystem\b')
+# Only a scan that RUNS on this machine counts, so find the commands and calls
+# instead of matching text: a find that is an argument of ssh, docker or echo is
+# not a command here. shortcut: names built at run time are not followed.
+_ROOT = re.compile(r'(?:/|~/?|\x24HOME/?|\x24\{HOME\}/?|/Users/?)\Z')
+_WRAP = set('sudo doas env time timeout gtimeout nohup nice ionice command exec builtin xargs if elif while until do then else { !'.split())
+_HEREDOC = re.compile(r'<<-?\s*[\x27\x22\x5c]?([A-Za-z_]\w*)[\x27\x22]?')
 
-def _where(text, pos):
-    # Text of the simple command before pos, and whether pos is inside quotes.
-    q, start, k = '', 0, 0
-    while k < pos:
-        ch = text[k]
-        if ch == '\x5c' and q != '\x27':
-            k += 2
+def _commands(s, i=0, close=''):
+    # Simple commands in shell text as (words, heredoc bodies), and the end index.
+    # Recurses into command substitutions, which run even inside double quotes.
+    out, words, docs, want = [], [], [], []
+    w, skip, depth = None, False, 0
+    def subst(i):
+        sub, i = _commands(s, i + (1 if s[i] == '\x60' else 2), '\x60' if s[i] == '\x60' else ')')
+        out.extend(sub)
+        return i
+    while i < len(s):
+        c, two = s[i], s[i:i+2]
+        if c == '\x5c':
+            if two[1:] != '\n':
+                w = (w or '') + two[1:]
+            i += 2
             continue
-        if q:
-            if ch == q:
-                q = ''
-        elif ch in '\x27\x22':
-            q = ch
-        elif ch in ';&|\n':
-            start = k + 1
-        k += 1
-    return text[start:pos], bool(q)
+        if c == '\x27':
+            j = s.find(c, i + 1)
+            j = len(s) if j < 0 else j
+            w, i = (w or '') + s[i+1:j], j + 1
+            continue
+        if c == '\x22':
+            w, i = w or '', i + 1
+            while i < len(s) and s[i] != '\x22':
+                if s[i] == '\x5c':
+                    w, i = w + s[i+1:i+2], i + 2
+                elif s[i] == '\x60' or s[i:i+2] == '\x24(':
+                    w, i = w + '?', subst(i)
+                else:
+                    w, i = w + s[i], i + 1
+            i += 1
+            continue
+        if c == '#' and w is None:
+            j = s.find('\n', i)
+            i = len(s) if j < 0 else j
+            continue
+        if two == '\x24(' or (c == '\x60' and close != c):
+            w, i = (w or '') + '?', subst(i)
+            continue
+        if c not in ' \t\r\n;&|()<>\x60':
+            w, i = (w or '') + c, i + 1
+            continue
+        # The word ends here. The 2 of 2>/dev/null and a redirect target are not arguments.
+        if w is not None and not skip and not (c in '<>' and w.isdigit()):
+            words.append(w)
+        if w is not None:
+            w, skip = None, False
+        if c in '<>' or two == '&>':
+            m = _HEREDOC.match(s, i)
+            if m:
+                want.append((docs, m.group(1)))
+                i = m.end()
+            else:
+                skip, i = True, i + len(re.match(r'[<>&|]+', s[i:i+3]).group(0))
+            continue
+        i += 1
+        if c in ' \t\r':
+            continue
+        if words or docs or want:
+            out.append((words, docs))
+        words, docs, skip = [], [], False
+        if c == close and depth == 0:
+            return out, i
+        depth = max(0, depth + (c == '(') - (c == ')'))
+        if c == '\n':
+            for body, tag in want:
+                m = re.compile(r'^[ \t]*' + tag + r'[ \t]*(?=\n|\Z)', re.M).search(s, i)
+                body.append(s[i:m.start() if m else len(s)])
+                i = m.end() if m else len(s)
+            want = []
+    if w is not None and not skip:
+        words.append(w)
+    out.append((words, docs))
+    return out, i
+
+def _argv_scan(w, docs=(), n=0):
+    # The whole-disk scan one command runs, or ''.
+    while w and (w[0] in _WRAP or re.match(r'\w+=|-|\d+[smhd]?\Z', w[0])):
+        w = w[1:]
+    if not w or n > 4:
+        return ''
+    verb, a = w[0].rsplit('/', 1)[-1], w[1:]
+    if verb in ('find', 'gfind'):
+        if any(x == '-maxdepth' and re.match(r'[0-3]\Z', y) for x, y in zip(a, a[1:])):
+            return ''
+        while a and re.match(r'-[A-Za-z]\Z', a[0]):
+            a = a[1:]
+        for p in a:
+            if p[:1] in ('-', '(', '!'):
+                break
+            if _ROOT.match(p):
+                return 'find ' + p
+        return ''
+    if verb == 'eval':
+        return _scan(' '.join(a), 'shell', n + 1)
+    m = re.match(r'((?:ba|z|da|k)?sh|python|node|perl|ruby)[\d.]*\Z', verb)
+    if not m:
+        return ''
+    lang = 'shell' if m.group(1).endswith('sh') else m.group(1)
+    flag = re.compile(r'-\w*' + ('c' if lang in ('shell', 'python') else 'e') + r'\Z')
+    k = next((k for k, x in enumerate(a) if flag.match(x)), None)
+    if k is not None:
+        docs = a[k+1:k+2]
+    elif any(x[:1] != '-' for x in a):
+        return ''   # it runs a script file, not its stdin
+    return next(filter(None, (_scan(t, lang, n + 1) for t in docs)), '')
+
+_PY_RUN = re.compile(r'(?:subprocess\.)?(?:run|call|Popen|check_\w+|getoutput|getstatusoutput)\Z|(?:os\.)?(?:system|popen)\Z')
+
+def _python_scan(text, n):
+    import ast
+    try:
+        nodes = list(ast.walk(ast.parse(text)))
+    except Exception:
+        return ''
+    names = {t.id: s.value for s in nodes if isinstance(s, ast.Assign) for t in s.targets if isinstance(t, ast.Name)}
+    def look(e):
+        return names.get(e.id, e) if isinstance(e, ast.Name) else e
+    def val(e, d=0):
+        # The string an expression gives; ? for a part that is not known.
+        e = look(e)
+        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+            return e.value
+        if d < 9 and isinstance(e, ast.JoinedStr):
+            return ''.join(val(v, d + 1) for v in e.values)
+        if d < 9 and isinstance(e, ast.BinOp) and isinstance(e.op, ast.Add):
+            return val(e.left, d + 1) + val(e.right, d + 1)
+        if d < 9 and isinstance(e, ast.Call):
+            f = ast.unparse(e.func).rsplit('.', 1)[-1]
+            if f == 'home':
+                return '~'
+            if f in ('Path', 'expanduser', 'split', 'str') and e.args:
+                return val(e.args[0], d + 1)
+        return '?'
+    def runs(c):
+        return isinstance(c, ast.Call) and c.args and _PY_RUN.match(ast.unparse(c.func))
+    # def sh(c): subprocess.run(c, shell=True) -- a call to sh() runs its argument.
+    helpers = {f.name for f in nodes if isinstance(f, ast.FunctionDef) for c in ast.walk(f)
+               if runs(c) and isinstance(c.args[0], ast.Name) and c.args[0].id in [p.arg for p in f.args.args]}
+    for c in nodes:
+        if not isinstance(c, ast.Call):
+            continue
+        f, a = ast.unparse(c.func), look(c.args[0]) if c.args else None
+        if f == 'os.walk' and a and _ROOT.match(val(a)):
+            return 'os.walk ' + val(a)
+        if isinstance(c.func, ast.Attribute) and c.func.attr in ('rglob', 'glob') and a:
+            base = val(c.func.value)
+            if _ROOT.match(base) and (c.func.attr == 'rglob' or '**' in val(a)):
+                return c.func.attr + ' ' + base
+        if runs(c) or (f in helpers and a):
+            hit = _argv_scan([val(x) for x in a.elts], (), n + 1) if isinstance(a, (ast.List, ast.Tuple)) else _scan(val(a), 'shell', n + 1)
+            if hit:
+                return hit
+    return ''
+
+_STR = r'([\x27\x22\x60])((?:\x5c.|(?!\1)[^\x5c])*)\1'
+_RUN = re.compile(r'\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|shell_exec)\s*\(?\s*' + _STR + r'(?:\s*,\s*\[([^\]]*)\])?', re.S)
+
+def _scan(text, lang, n=0):
+    if lang == 'shell':
+        return next(filter(None, (_argv_scan(w, docs, n) for w, docs in _commands(text)[0])), '')
+    if lang == 'python':
+        return _python_scan(text, n)
+    for m in _RUN.finditer(text):
+        if m.group(3) is not None:
+            hit = _argv_scan([m.group(2)] + [x[1] for x in re.findall(_STR, m.group(3), re.S)], (), n + 1)
+        else:
+            hit = _scan(m.group(2), 'shell', n + 1)
+        if hit:
+            return hit
+    return ''
 
 for _c in _cmds:
     if '# cmm-exempt' in _c:
         continue
-    for _m in _DISK.finditer(_c):
-        if 'find' in _m.group(0):
-            _at = _m.start() + _m.group(0).index('find')
-            _before, _quoted = _where(_c, _at)
-            # find ~ -maxdepth 2 is bounded: not a whole-disk scan.
-            if re.search(r'-maxdepth\s+[0-3]\b', _c[_m.end():].split('\n', 1)[0]):
-                continue
-            if _before.lstrip().startswith('#'):
-                continue
-            # A script builds its remote command anywhere above the call.
-            _shell = (ti.get('language') or 'shell') == 'shell'
-            if _REMOTE.search(_before if _shell else _c[:_at]):
-                continue
-            # The body of a heredoc fed to a remote shell.
-            if any(_REMOTE.search(_l) and '<<' in _l for _l in _c[:_at].split('\n')):
-                continue
-            # Quoted text is only a scan if something runs it (echo 'find / ...').
-            _runner = _before if _shell else _c
-            if _quoted and not _RUNS.search(_runner) and _c[_at - 1:_at] not in ('(', '\x60'):
-                continue
-        emit(tool_name, 'disk-scan', _m.group(0).strip(' \x27\x22(').strip(), '', cwd)
+    try:
+        _hit = _scan(_c, (ti.get('language') or 'shell'))
+    except Exception:
+        _hit = ''   # not parseable: fail open, and let the checks below run
+    if _hit:
+        emit(tool_name, 'disk-scan', _hit, '', cwd)
         sys.exit(0)
 
-# A Python payload is not shell: the parser below would tokenize it as shell and
-# see nothing. Classify a source search -- file enumeration + a line regex + a
+# The shell parser below sees only shell text a Python payload embeds. Classify a source search -- file enumeration + a line regex + a
 # code-extension glob -- and hand its directory to the same target checks.
 if (ti.get('language') or '') == 'python':
-    _ENUM = re.compile(r'\b(?:glob\.i?glob|os\.walk|os\.scandir|os\.listdir|\.rglob|\.glob)\s*\(')
+    _ENUM = re.compile(r'(?:\b(?:glob\.iglob|os\.walk|os\.scandir|os\.listdir)|\.r?glob)\s*\(')
     _RE = re.compile(r'\bre\.(?:search|findall|finditer|match|fullmatch|compile)\s*\(\s*r?([\x27\x22])(.+?)\1')
     _EXT = re.compile(r'\*\.(\w+)[\x27\x22]|endswith\(\s*\(?\s*[\x27\x22]\.(\w+)[\x27\x22]')
     _LIT = re.compile(r'[\x27\x22]((?:/|~/)[^\x27\x22\s]+)[\x27\x22]')
@@ -176,8 +313,6 @@ if (ti.get('language') or '') == 'python':
             if _d and _d != '/' and os.path.isdir(_d):
                 emit(tool_name, 'python-search', _rm.group(2), _d, cwd)
                 sys.exit(0)
-    emit(tool_name, 'other', '', '', cwd)
-    sys.exit(0)
 
 # Conservative parser: reject any ambiguity -> kind 'other' (fail open)
 # Reject: pipes, semicolons, &&, ||, heredocs, backticks, \$(...), multi-line, leading keyword
