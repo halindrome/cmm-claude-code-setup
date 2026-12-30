@@ -445,7 +445,17 @@ done <<'C27EOF'
 0|( head -n 20 apps/webapp/package.json )
 0|cat apps/webapp/CLAUDE.md @P@ grep -n Testing
 0|wc -l apps/*/CLAUDE.md
+0|tail -n 5 apps/x/a.mdx apps/x/b.markdown apps/x/c.txt apps/x/d.rst apps/x/e.log
+0|cat apps/x/a.jsonc apps/x/b.jsonl apps/x/c.yaml apps/x/d.yml apps/x/e.toml apps/x/f.csv
+0|cat apps/webapp/CLAUDE.md 2>/dev/null; git -C apps/webapp status 2>&1 @P@ head -5
+0|cat apps/webapp/CLAUDE.md > "/tmp/my copy.md" && echo done
 2|cat apps/webapp/CLAUDE.md src/main.py
+2|cat apps/webapp/CLAUDE.md 2>/dev/null; cat src/main.py
+2|cat apps/webapp/CLAUDE.md 2>/dev/null; grep -rn foo src/
+2|cat apps/webapp/CLAUDE.md 2>/dev/null src/main.py
+2|cat apps/webapp/CLAUDE.md &>/dev/null; grep -rn foo src/ 2>/dev/null
+2|cat apps/webapp/CLAUDE.md @P@@P@ grep -rn foo src/
+2|cat apps/webapp/CLAUDE.md > >(grep foo src/main.py)
 2|cat apps/webapp/CLAUDE.md; cat src/main.py
 2|cat apps/{main.ts,README.md} src/x
 2|cat apps/webapp/CLAUDE.md $(ls src/*.py)

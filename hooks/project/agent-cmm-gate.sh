@@ -84,7 +84,8 @@ KEYWORDS="search_graph|trace_path|get_code_snippet|index_repository|detect_chang
 #     2. the source dir of a directory marketplace, which Claude Code loads in
 #        place; the installPath cache can be versions behind it
 #     3. the installPath in installed_plugins.json
-# If several installs of the plugin remain, each must carry the guidance.
+# If several installs of the plugin remain, each must carry the guidance, disabled
+# ones included (enabledPlugins is not read).
 # A plugin dir counts only if its .claude-plugin/plugin.json name is "plugin".
 if [ -n "$SUBAGENT_TYPE" ]; then
   _GATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
