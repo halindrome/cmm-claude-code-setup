@@ -272,6 +272,17 @@ if [ "$TOOL_NAME" = "Bash" ]; then
   #   bash ~/Sources/claude-qa-manager/lib/set-phase.sh $S merging; cat panel-models.json
   # blocked as code search (`lib/` from the script being RUN, `cat` from a JSON
   # read), and so did the `( cd $S; … )` rewrite cwd-guard had recommended.
+  #
+  # Reading a document is not code search: cat/head/tail/wc whose every file
+  # argument is Markdown, JSON, YAML… passes, as the rules promise. grep/rg/find
+  # stay gated (search_code covers .md), and so does any argument that is not
+  # plainly a document (a source file, a variable, a substitution).
+  # $1 has lost everything after the first `>`, so a document read is let through
+  # only if the uncut command ($2, redirections removed) is clean as well:
+  #   cat apps/x/README.md 2>/dev/null; grep -rn foo src/
+  # Still blocked, use Read: document reads in a loop or conditional, after an env
+  # prefix, with a trailing comment, with a non-numeric option value, or piped to a
+  # grep whose pattern names a source dir.
   _bnav_same_command() {
     command -v python3 >/dev/null 2>&1 || {
       # Without python3, keep the old whole-line test (over-blocks, never under).
@@ -279,30 +290,50 @@ if [ "$TOOL_NAME" = "Bash" ]; then
         && echo "$1" | grep -qE '(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)'
       return
     }
-    printf '%s' "$1" | python3 -c '
-import re, sys
-s = sys.stdin.read(); segs = []; cur = ""; q = None; esc = False
-for ch in s:
-    if esc:                               # \X outside quotes: X is literal
-        cur += " " if ch == "\n" else ch  # (\<newline> continues the command)
-        esc = False
-    elif q:
-        cur += ch
-        if ch == q: q = None
-    elif ch == "\\":
-        esc = True; cur += ch
-    elif ch in "\"'"'"'":
-        q = ch; cur += ch
-    elif ch in ";&|\n":
-        segs.append(cur); cur = ""
-    else:
-        cur += ch
-segs.append(cur)
+    printf '%s\0%s' "$1" "$2" | python3 -c '
+import re, shlex, sys
+def split(s):
+    segs = []; cur = ""; q = None; esc = False
+    for ch in s:
+        if esc:                               # \X outside quotes: X is literal
+            cur += " " if ch == "\n" else ch  # (\<newline> continues the command)
+            esc = False
+        elif q:
+            cur += ch
+            if ch == q: q = None
+        elif ch == "\\":
+            esc = True; cur += ch
+        elif ch in "\"'"'"'":
+            q = ch; cur += ch
+        elif ch in ";&|\n":
+            segs.append(cur); cur = ""
+        else:
+            cur += ch
+    return segs + [cur]
 verb = re.compile(r"(^|[\s(])(grep|rg|find|cat|head|tail|wc)(\s|$)")
 path = re.compile(r"(src/|app/|apps/|lib/|pkg/|internal/|hooks/|agents/|scripts/)")
-sys.exit(0 if any(verb.search(x) and path.search(x) for x in segs) else 1)'
+doc = re.compile(r"\.(md|mdx|markdown|txt|rst|json|jsonc|jsonl|ya?ml|toml|csv|log)$", re.I)
+def reads_docs(x):
+    if re.search(r"[<`]|\$\(", x): return False
+    try: w = shlex.split(x.strip(" \t()"))
+    except ValueError: return False
+    if not w or w[0] not in ("cat", "head", "tail", "wc"): return False
+    # Bare numbers are option values (head -n 20) or the fd left by a cut 2>.
+    files = [a for a in w[1:] if not a.startswith("-") and not a.isdigit()]
+    return bool(files) and all(doc.search(a) for a in files)
+head, _, full = sys.stdin.read().partition("\0")
+hits = [x for x in split(head) if verb.search(x) and path.search(x)]
+if hits and all(reads_docs(x) for x in hits):
+    # Quoted strings match first and are kept, so a > inside one is not a redirect.
+    # A stray quote (a comment, a here-doc) can still mispair them, so a "target"
+    # holding a navigation verb is kept too.
+    full = re.sub(r"\\.|\x22(?:\\.|[^\x22\\])*\x22|\x27[^\x27]*\x27"
+                  r"|((?:(?<!\S)\d+|&)?>{1,2}[|&]?\s*(?:\x22[^\x22`]*\x22|\x27[^\x27]*\x27|[^\s;&|<>()\x22\x27`]*))",
+                  lambda m: " " if m.group(1) and not verb.search(m.group(1)) else m.group(0), full, flags=re.S)
+    hits = [x for x in split(full) if verb.search(x) and path.search(x) and not reads_docs(x)]
+sys.exit(0 if hits else 1)'
   }
-  if _bnav_same_command "$BNAV_SCAN"; then
+  if _bnav_same_command "$BNAV_SCAN" "$BASH_CMD"; then
 
     # CMM availability check for Bash block (fail-open if CMM not configured)
     BASH_CWD=$(echo "$INPUT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('cwd',''))" 2>/dev/null)

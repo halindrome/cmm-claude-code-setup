@@ -74,11 +74,18 @@ KEYWORDS="search_graph|trace_path|get_code_snippet|index_repository|detect_chang
 # --- Agent definition already carries the guidance ---
 # The definition's body becomes the subagent's system prompt, so a preamble
 # there reaches it as surely as one in the spawn prompt. Resolve subagent_type
-# to its .md and apply the same keyword test:
-#   name        -> <project>/.claude/agents/name.md, then <config>/agents/name.md
-#   plugin:name -> agents/name.md in an installed plugin (installed_plugins.json)
-#                  or a --plugin-dir passed to the running claude (read from the
-#                  process tree: hook input does not say which dirs were loaded).
+# to the .md Claude Code LOADS and apply the same keyword test. Other copies do
+# not count: a stale cached version carrying the guidance used to exempt an agent
+# whose loaded definition had none.
+#   name        -> <project>/.claude/agents/name.md, else <config>/agents/name.md
+#   plugin:name -> agents/name.md in the first of these that is that plugin:
+#     1. a --plugin-dir passed to the running claude (read from the process tree:
+#        hook input does not say which dirs were loaded)
+#     2. the source dir of a directory marketplace, which Claude Code loads in
+#        place; the installPath cache can be versions behind it
+#     3. the installPath in installed_plugins.json
+# If several installs of the plugin remain, each must carry the guidance, disabled
+# ones included (enabledPlugins is not read).
 # A plugin dir counts only if its .claude-plugin/plugin.json name is "plugin".
 if [ -n "$SUBAGENT_TYPE" ]; then
   _GATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
@@ -92,19 +99,30 @@ t, cfg = os.environ["GATE_TYPE"], os.environ["GATE_CFG"]
 ns, _, name = t.rpartition(":")
 if not name or "/" in name or ".." in name:
     raise SystemExit
+def load(*p):
+    try:
+        d = json.load(open(os.path.join(*p)))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+def is_plugin(r):
+    return bool(r) and load(r, ".claude-plugin", "plugin.json").get("name") == ns
+def source_dir(market):                     # directory marketplace -> plugin source dir
+    m = load(cfg, "plugins", "known_marketplaces.json").get(market)
+    src = m.get("source") if isinstance(m, dict) else None
+    if not isinstance(src, dict) or src.get("source") != "directory":
+        return ""
+    base = m.get("installLocation") or src.get("path") or ""
+    for p in load(base, ".claude-plugin", "marketplace.json").get("plugins") or []:
+        if isinstance(p, dict) and p.get("name") == ns and isinstance(p.get("source"), str):
+            return os.path.join(base, p["source"])
+    return ""
 cands = []
 if not ns:
-    cands = [os.path.join(os.environ["GATE_PROJ_AGENTS"], name + ".md"),
-             os.path.join(cfg, "agents", name + ".md")]
+    cands = [p for p in (os.path.join(os.environ["GATE_PROJ_AGENTS"], name + ".md"),
+                         os.path.join(cfg, "agents", name + ".md")) if os.path.isfile(p)][:1]
 else:
     roots = []
-    try:
-        plugins = json.load(open(os.path.join(cfg, "plugins", "installed_plugins.json"))).get("plugins", {})
-        for key, entries in plugins.items():
-            if key.split("@")[0] == ns:
-                roots += [e.get("installPath", "") for e in entries if isinstance(e, dict)]
-    except Exception:
-        pass
     pid = os.getppid()
     for _ in range(8):                      # walk up: hook shell -> ... -> claude
         try:
@@ -124,21 +142,35 @@ else:
                 roots.append(os.path.expanduser(argv[i + 1]))
             elif a.startswith("--plugin-dir="):
                 roots.append(os.path.expanduser(a.split("=", 1)[1]))
+        if argv and os.path.basename(argv[0]) == "claude":
+            break                           # an outer claude loaded its own dirs, not ours
         try:
             pid = int(ppid)
         except ValueError:
             break
         if pid <= 1:
             break
-    for r in roots:
-        try:
-            if json.load(open(os.path.join(r, ".claude-plugin", "plugin.json"))).get("name") != ns:
+    roots = [r for r in roots if is_plugin(r)][:1]
+    if not roots:
+        proj = os.path.realpath(os.path.join(os.environ["GATE_PROJ_AGENTS"], "..", ".."))
+        plugins = load(cfg, "plugins", "installed_plugins.json").get("plugins")
+        for key, entries in (plugins.items() if isinstance(plugins, dict) else ()):
+            plugin, _, market = key.partition("@")
+            if plugin != ns or not isinstance(entries, list):
                 continue
-        except Exception:
-            continue
-        cands.append(os.path.join(r, "agents", name + ".md"))
+            src = source_dir(market)
+            for e in entries:
+                if not isinstance(e, dict):
+                    continue
+                at = e.get("projectPath")   # an install scoped to another project
+                if at and os.path.realpath(at) != proj:
+                    continue
+                r = src if is_plugin(src) else e.get("installPath", "")
+                if is_plugin(r):
+                    roots.append(r)
+    cands = [os.path.join(r, "agents", name + ".md") for r in roots]
 kw = re.compile(os.environ["GATE_KW"], re.I)
-for c in cands:
+def guided(c):
     try:
         t = open(c).read()
         # Body only: a CMM tool grant or hook matcher in the frontmatter is
@@ -147,11 +179,11 @@ for c in cands:
             end = t.find("\n---", 3)
             if end != -1:
                 t = t[end + 4:]
-        if kw.search(t):
-            print(c)
-            break
+        return bool(kw.search(t))
     except OSError:
-        pass
+        return False
+if cands and all(guided(c) for c in cands):
+    print(cands[0])
 ' 2>/dev/null)
   if [ -n "$_DEF" ]; then
     echo "CMM note: agent type '$SUBAGENT_TYPE' carries the CMM guidance in its definition ($_DEF)."

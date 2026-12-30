@@ -431,6 +431,47 @@ _assert_exit "c26: backslash line continuation stays one command" 2 \
 _assert_exit "c26: backslash-escaped | is not a command boundary" 2 \
     "$(_c25_json 'grep -rn foo\|bar src/')"
 
+# --- c27: reading documents under a source dir is not code search ---
+# Observed 2026-12-30 (erdman-oee): 42 of 58 implementer subagents were blocked
+# reading apps/webapp/CLAUDE.md, and some then learned to append "# cmm-exempt".
+echo "--- Test c27: document reads under source dirs ---"
+while IFS='|' read -r _exp _cmd; do
+    _cmd="${_cmd//@P@/|}"
+    _assert_exit "c27: $_cmd -> $_exp" "$_exp" "$(_c25_json "$_cmd")"
+done <<'C27EOF'
+0|cat .claude/agent-flow/workspace.md apps/webapp/CLAUDE.md
+0|cat apps/webapp/CLAUDE.md; git -C apps/webapp branch -a
+0|cat "apps/web app/README.md" 2>/dev/null
+0|( head -n 20 apps/webapp/package.json )
+0|cat apps/webapp/CLAUDE.md @P@ grep -n Testing
+0|wc -l apps/*/CLAUDE.md
+0|tail -n 5 apps/x/a.mdx apps/x/b.markdown apps/x/c.txt apps/x/d.rst apps/x/e.log
+0|cat apps/x/a.jsonc apps/x/b.jsonl apps/x/c.yaml apps/x/d.yml apps/x/e.toml apps/x/f.csv
+0|cat apps/webapp/CLAUDE.md 2>/dev/null; git -C apps/webapp status 2>&1 @P@ head -5
+0|cat apps/webapp/CLAUDE.md > "/tmp/my copy.md" && echo done
+2|cat apps/webapp/CLAUDE.md src/main.py
+2|cat apps/webapp/CLAUDE.md 2>/dev/null; cat src/main.py
+2|cat apps/webapp/CLAUDE.md 2>/dev/null; grep -rn foo src/
+2|cat apps/webapp/CLAUDE.md 2>/dev/null src/main.py
+2|cat apps/webapp/CLAUDE.md &>/dev/null; grep -rn foo src/ 2>/dev/null
+2|cat apps/webapp/CLAUDE.md @P@@P@ grep -rn foo src/
+2|cat apps/webapp/CLAUDE.md; echo "==>"; cat "src/main.py"
+2|cat apps/webapp/CLAUDE.md; echo '->'; grep -rn 'foo' src/
+2|cat apps/webapp/CLAUDE.md; echo a > "$(cat src/main.py)"
+0|cat apps/webapp/CLAUDE.md; echo "==>"; cat "apps/webapp/README.md"
+0|cat apps/webapp/CLAUDE.md > "$OUT"
+2|cat apps/webapp/CLAUDE.md > >(grep foo src/main.py)
+2|cat apps/webapp/CLAUDE.md; cat src/main.py
+2|cat apps/{main.ts,README.md} src/x
+2|cat apps/webapp/CLAUDE.md $(ls src/*.py)
+2|cat apps/webapp/CLAUDE.md $F
+2|cat src/README.md.py
+2|grep -rn foo apps/webapp/CLAUDE.md
+2|find apps/ -name CLAUDE.md
+C27EOF
+_assert_exit "c27: apostrophe in a comment does not hide a later source read" 2 \
+    "$(_c25_json $'cat apps/webapp/CLAUDE.md\n# don\'t stop\necho \'==>\'; cat src/main.py; echo \'done\'')"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

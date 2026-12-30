@@ -101,7 +101,7 @@ For command output, test runs, diffs and multi-file scans, use ctx_execute / ctx
 fi
 ADVISORY="$ADVISORY
 If you change code and need the graph to reflect it, call index_repository(repo_path=\"${PROJECT_ROOT}\"); it is incremental and takes seconds.
-Invoke Skill('cmm-rules') via the Skill tool now, then Invoke Skill('ctx-rules') via the Skill tool now."
+If you have the Skill tool: Invoke Skill('cmm-rules') via the Skill tool now, then Invoke Skill('ctx-rules') via the Skill tool now."
 
 # JSON-encode via python3 json.dumps so embedded quotes, backslashes, and
 # control characters survive correctly. The previous sed-based escape only
