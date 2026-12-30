@@ -144,6 +144,50 @@ printf '{"tool_name":"Agent","tool_input":{"subagent_type":"dirflow:impl","promp
 if [ "$actual" -eq 2 ]; then echo "PASS: Test 23: same type without --plugin-dir blocked"; PASS=$((PASS+1))
 else echo "FAIL: Test 23: same type without --plugin-dir blocked (got $actual)"; FAIL=$((FAIL+1)); fi
 
+# --- Only the definition Claude Code loads counts (test 24-31) ---
+# Observed 2026-12-30: a cached agent-flow 0.1.4 with guidance exempted spawns of
+# the newer version that had none.
+echo "--- Test 24-31: a copy that is not loaded does not count ---"
+bareplugin() { mkplugin "$1" "$2" "$3"; printf -- "$BARE" "$3" > "$1/agents/$3.md"; }
+_dirspawn() {  # label, expected, subagent_type, plugin dir
+    local actual=0
+    printf '{"tool_name":"Agent","tool_input":{"subagent_type":"%s","prompt":"%s"}}' "$3" "$CODE_PROMPT" \
+        | bash -c 'bash "$0" >/dev/null 2>&1; exit $?' "$PHOOK" --plugin-dir "$4" || actual=$?
+    if [ "$actual" -eq "$2" ]; then echo "PASS: $1"; PASS=$((PASS+1))
+    else echo "FAIL: $1 (expected exit $2, got $actual)"; FAIL=$((FAIL+1)); fi
+}
+bareplugin "$SCRATCH/newflowx" flowx impl
+_dirspawn "Test 24: unguided --plugin-dir beats guided install" 2 flowx:impl "$SCRATCH/newflowx"
+_dirspawn "Test 25: --plugin-dir of another plugin leaves the install in force" 0 flowx:impl "$SCRATCH/dirplug"
+
+mkmarket() { mkdir -p "$1/.claude-plugin"  # market dir, plugin, source
+    printf '{"plugins":[{"name":"%s","source":"%s"}]}' "$2" "$3" > "$1/.claude-plugin/marketplace.json"; }
+mkplugin "$SCRATCH/cache-old" live impl;  bareplugin "$SCRATCH/mktlive" live impl;       mkmarket "$SCRATCH/mktlive" live ./
+bareplugin "$SCRATCH/cache-bare" sub impl; mkplugin "$SCRATCH/mktsub/plugins/sub" sub impl; mkmarket "$SCRATCH/mktsub" sub ./plugins/sub
+mkplugin "$SCRATCH/cache-gone" gone impl
+mkplugin "$SCRATCH/cache-gh" gh impl;     bareplugin "$SCRATCH/mktgh" gh impl;           mkmarket "$SCRATCH/mktgh" gh ./
+mkplugin "$SCRATCH/scoped" scoped impl
+python3 - "$SCRATCH" "$CLAUDE_CONFIG_DIR/plugins" <<'PY'
+import json, sys
+s, d = sys.argv[1:]
+inst = lambda p, **k: [dict(installPath=f"{s}/{p}", **k)]
+json.dump({"version": 2, "plugins": {
+    "live@mlive": inst("cache-old"), "sub@msub": inst("cache-bare"), "gone@mgone": inst("cache-gone"),
+    "gh@mgh": inst("cache-gh"), "scoped@m": inst("scoped", scope="project", projectPath=f"{s}/elsewhere"),
+}}, open(f"{d}/installed_plugins.json", "w"))
+mk = lambda kind, p: {"source": {"source": kind, "path": f"{s}/{p}"}, "installLocation": f"{s}/{p}"}
+json.dump({"mlive": mk("directory", "mktlive"), "msub": mk("directory", "mktsub"),
+           "mgone": mk("directory", "nosuchdir"), "mgh": mk("github", "mktgh")},
+          open(f"{d}/known_marketplaces.json", "w"))
+PY
+_def "Test 26: unguided directory-marketplace source beats guided cache" 2 live:impl
+_def "Test 27: guided directory-marketplace source (subdir) beats unguided cache" 0 sub:impl
+_def "Test 28: missing directory-marketplace source falls back to installPath" 0 gone:impl
+_def "Test 29: non-directory marketplace uses installPath" 0 gh:impl
+_def "Test 30: install scoped to another project is ignored" 2 scoped:impl
+printf -- "$GUIDED" plain > "$CLAUDE_CONFIG_DIR/agents/plain.md"
+_def "Test 31: unguided project definition shadows a guided global one" 2 plain
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1
