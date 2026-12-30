@@ -82,8 +82,8 @@ b53741fbaeba408c3619d822aad2235b372af467efab176a578ce05c0869a987  tests/test-oth
 df9a23ca69a999d03c7e95ad5a5975b465d4e1dafd9966e4045180cd3f41c9b6  tests/test-phase-47-bundle-install.sh
 925ea688b3edcd4c616d7fc47788e8ceeadab00da2f1c276302936f09bbc1294  tests/test-phase-48-statusline-reprompt.sh
 4c20b7f4759ff6e12cfa063142c4da5e7eea6c775323efcb682de1c6459eb4b6  tests/test-phase-49-agent-sync.sh
-2ea6eb21616ff78100702026a3a9a0201d69176e51c8357c66a96afcfd0b609a  tests/test-phase-51-integration.sh
-0268f706b5cce32e3c6e099115118038814f3fa99c761d2e0f9a3f2a34dd524c  tests/test-phase-51-upstream-hooks.sh
+21ed4586d164cceaaed42c44b2c26b20416ee8bedf80547da74af044ac70e16f  tests/test-phase-51-integration.sh
+595a0985ccb9251e789fc19d627fbe4d9dd97d1da8ef95eabc2ff83aded94bff  tests/test-phase-51-upstream-hooks.sh
 69720718bcd12d819314ebd201070426c74538fa181628cf05afe6c54f2778f9  tests/test-phase-52-bundle-install.sh
 562fd09a5fc0d197582647b8b1a95464ba0a0ff0531203cbf39bd51f6d787b1b  tests/test-phase-56-cmm-sync.sh
 fb111a168a374caaa4d73c24681c478cbf361b87721b5b3c0d57bc186c980227  tests/test-phase-57-mcp-capture.sh
