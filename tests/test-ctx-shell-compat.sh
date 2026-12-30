@@ -77,7 +77,7 @@ if printf 'not-json' | bash "$HOOK" >/dev/null 2>&1; then pass "exit 0 on malfor
 echo ""
 echo "--- warns on bash-only constructs, naming the zsh replacement ---"
 _warns "warns on \${!var}"        "$(_json "$PLUGIN" shell 'v=x; echo ${!v}')" '${(P)var}'
-_warns "warns on mapfile"         "$(_json "$PLUGIN" shell 'mapfile -t a < f')" '(@f)'
+_warns "warns on mapfile"         "$(_json "$PLUGIN" shell 'mapfile -t a < f')" 'while IFS= read -r'
 _warns "warns on declare -n"      "$(_json "$PLUGIN" shell 'declare -n ref=x')" 'nameref'
 _warns "warns on \${var^^}"       "$(_json "$PLUGIN" shell 'echo ${s^^}')" '${var:u}'
 _warns "warns on read -a"         "$(_json "$PLUGIN" shell 'read -a arr <<< "x y"')" 'read -A'
