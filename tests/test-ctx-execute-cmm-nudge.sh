@@ -340,6 +340,142 @@ _assert_silent "cmm-exempt silences compound"           "$(_cj 'cd src && grep -
 _assert_silent "quoted grep inside ssh is remote"       "$(_cj "cd src && ssh host 'cd /opt && grep -rn MyFunc .'")"
 _assert_silent "simple block still writes no stdout"    "$(_cj 'grep -rn MyFunc src/')"
 
+echo "--- Whole-disk scans ---"
+# _lj <language> <code> [cwd] — any language; jq does the quoting.
+_lj() { jq -cn --arg l "$1" --arg c "$2" --arg d "${3:-$NONIDX}" \
+    '{tool_name:"mcp__plugin_context-mode_context-mode__ctx_execute",tool_input:{language:$l,code:$c},cwd:$d}'; }
+_assert_exit "find / blocks, repo not indexed"      2 "$(_lj shell 'find / -name Foo.pm 2>/dev/null')"
+_assert_exit "find ~ after another command blocks"  2 "$(_lj shell 'ls; find ~ -name x')"
+_assert_exit "find \$HOME blocks"                   2 "$(_lj shell 'find $HOME -name x')"
+_assert_exit "find / in \$( ) blocks"               2 "$(_lj shell 'f="$(find / -name x)"; echo $f')"
+_assert_exit "find / in local sh -c blocks"         2 "$(_lj shell 'bash -c "find / -name x"')"
+_assert_exit "local find / after an ssh blocks"     2 "$(_lj shell 'ssh host uptime; find / -name x')"
+_assert_exit "python subprocess find / blocks"      2 "$(_lj python 'import subprocess
+subprocess.run("find / -name x", shell=True)')"
+_assert_exit "python os.walk(/) blocks"             2 "$(_lj python 'import os
+for r in os.walk("/"): pass')"
+_assert_exit "batch find / blocks" 2 "$(jq -cn '{tool_name:"mcp__plugin_context-mode_context-mode__ctx_batch_execute",tool_input:{commands:[{label:"a",command:"ls"},{label:"b",command:"find / -name x"}]},cwd:"/tmp"}')"
+_assert_exit "find / inside ssh"                   0 "$(_lj shell "ssh host 'ls; find / -name x'")"
+_assert_exit "find / inside docker exec"           0 "$(_lj shell 'docker exec c sh -c "find / -name x"')"
+_assert_exit "find / behind a kubectl variable"    0 "$(_lj shell '$K exec p -- find / -name x')"
+_assert_exit "find / in an ssh heredoc"            0 "$(_lj shell "ssh host bash <<'E'
+find / -name x
+E")"
+_assert_exit "python find / over ssh"              0 "$(_lj python 'import subprocess
+K=["ssh","h"]
+subprocess.run([*K,"find / -name x"])')"
+_assert_exit "find / only mentioned in text"       0 "$(_lj shell 'echo "never run find / here"')"
+_assert_exit "find / in a comment"                 0 "$(_lj shell '# find / is slow
+ls')"
+_assert_exit "bounded find ~ -maxdepth 2"          0 "$(_lj shell 'find ~ -maxdepth 2 -name x')"
+_assert_exit "find in a named directory"           0 "$(_lj shell 'find /etc -name x')"
+_assert_exit "cmm-exempt allows a disk scan"       0 "$(_lj shell 'find / -name x  # cmm-exempt')"
+# _scan <expected exit> <language> <code> — the code is its own label.
+_scan() { _assert_exit "$2: ${3//$'\n'/ / }" "$1" "$(_lj "$2" "$3")"; }
+# A remote scan, whatever the inner language.
+_scan 0 shell "docker exec c python3 -c \"import os; print(list(os.walk('/')))\""
+_scan 0 shell $'ssh h python3 - <<\'E\'\nimport os\nlist(os.walk("/"))\nE'
+# Only mentioned.
+_scan 0 python $'# never os.walk("/")\nprint(1)'
+_scan 0 shell "git log -S \"os.walk('/')\" --oneline"
+_scan 0 shell 'ls  # find / is slow'
+_scan 0 shell $'cat <<\'E\'\nnever run\nfind / here\nE'
+_scan 0 shell 'echo never run find / here'
+_scan 0 shell "echo 'slow (find / -name x)'"
+_scan 0 javascript $'// find / is slow\nconsole.log(1)'
+_scan 0 python $'import subprocess\nsubprocess.run(["ls"])\nprint("avoid find / here")'
+# Other spellings of the same scan.
+_scan 2 python 'import subprocess; subprocess.run(["find","/","-name","x"])'
+_scan 2 python 'import subprocess; c = "find / -name x"; subprocess.run(c, shell=True)'
+_scan 2 python $'import subprocess\ndef sh(c):\n    return subprocess.run(c, shell=True)\nsh("find / -name x")'
+_scan 0 python $'import subprocess\ndef sh(c):\n    return subprocess.run(["ssh","h",c])\nsh("find / -name x")'
+_scan 2 python 'import os; list(os.walk(os.path.expanduser("~")))'
+_scan 2 python 'from pathlib import Path; list(Path.home().rglob("x"))'
+_scan 2 javascript "execFileSync('find',['/','-name','x'])"
+_scan 2 javascript "exec('find / -name x')"
+_scan 0 javascript "execFileSync('ssh',['h','find / -name x'])"
+_scan 2 shell 'find "$HOME" -name x'
+_scan 2 shell 'find "/" -name x'
+_scan 2 shell 'find -x / -name x'
+_scan 2 shell 'sudo find / -name x'
+_scan 2 shell 'x=1 timeout 60 find / -name x'
+_scan 2 shell $'python3 - <<\'E\'\nimport os\nlist(os.walk("/"))\nE'
+_scan 2 shell $'bash <<\'E\'\nfind / -name x\nE'
+# A glob that lists one directory is bounded; ** is not.
+_scan 0 python 'from pathlib import Path; list(Path.home().glob(".config/*.json"))'
+_scan 0 python 'from pathlib import Path; list(Path("/").glob("etc/*.conf"))'
+_scan 2 python 'from pathlib import Path; list(Path("/").glob("**/*.conf"))'
+# -maxdepth belongs to its own command.
+_scan 2 shell 'find / -name x; find . -maxdepth 1'
+_scan 0 shell $'find / \\\n  -maxdepth 2 -name x'
+_scan 2 shell $'# don\'t be slow\nfind / -name x'
+# A heredoc ends at its marker, and embedded code that does not parse hides nothing.
+_scan 2 shell $'python3 - <<\'E\'\nprint(1)\nE\nfind / -name x'
+_scan 2 shell $'python3 -c "def"; find / -name x'
+# A long unclosed string must not make the check hang.
+_assert_exit "unclosed string of backslashes" 0 "$(_lj javascript "exec('$(printf '\\a%.0s' {1..2000})")"
+# A helper is judged by what it runs, not by its name.
+_scan 0 python $'import subprocess\ndef run(c):\n    return subprocess.run(["ssh","h",c])\nrun("find / -name x")'
+_scan 0 python $'import subprocess\ndef run(c):\n    c = ["ssh","h",c]\n    return subprocess.run(c)\nrun("find / -name x")'
+_scan 2 python $'import subprocess\ndef run(c):\n    return subprocess.run(c, shell=True)\nrun("find / -name x")'
+_scan 0 javascript "const exec=c=>execFileSync('ssh',['h',c]); exec('find / -name x')"
+_scan 0 javascript "conn.exec('find / -name x', cb)"
+_scan 2 javascript "const {exec}=require('child_process'); exec('find / -name x')"
+_scan 2 javascript "require('child_process').exec('find / -name x')"
+_scan 0 javascript $'// execSync(\'find / -name x\')\nls()'
+_scan 0 perl $'# system(\'find / -name x\')\nprint 1'
+# The home directory written out in full.
+_scan 2 shell "find $HOME -name x"
+_scan 2 python "import os; list(os.walk('$HOME/'))"
+_scan 0 shell "find $HOME/Sources/app -name x"
+_scan 0 shell $'export HOME=$(mktemp -d)\nfind "$HOME" -type f'
+# Perl, Ruby and PHP command quotes.
+_scan 2 perl 'my $x = `find / -name x`;'
+_scan 2 perl 'my $x = qx(find / -name x);'
+_scan 2 perl "system('find','/','-name','x')"
+_scan 2 ruby 'puts `find / -name x`'
+_scan 0 perl 'my $x = `ssh h find / -name x`;'
+_scan 2 bash 'find / -name x'
+# Python import forms, and names with more than one meaning.
+_scan 2 python 'import subprocess as sp; sp.run("find / -name x", shell=True)'
+_scan 2 python 'from os import walk; list(walk("/"))'
+_scan 2 python 'import os; list(os.walk(top="/"))'
+_scan 2 python 'import glob; glob.glob("/**/x", recursive=True)'
+_scan 0 python $'import os\np = "/tmp/x"\ndef f():\n    p = "/"\nlist(os.walk(p))'
+_scan 0 python $'import os\nroot = "/"\ndef f(root):\n    return list(os.walk(root))\nf("src")'
+_scan 0 python 'import os; r, d, f = next(os.walk("/"))'
+_scan 2 shell 'sudo -u root find / -name x'
+_scan 2 shell $'IFS=$\'\\\'\' read a\nfind / -name x'
+_scan 0 shell 'find / -maxdepth 3 -name x'
+_scan 2 shell 'find / -maxdepth 4 -name x'
+_scan 0 python "from pathlib import Path; list(Path('$HOME').glob('.claude/**/*.md'))"
+_scan 2 python 'from pathlib import Path; list(Path("/").glob("*/**/x"))'
+_scan 0 python 'import glob; glob.glob("/**/x")'
+_scan 2 shell $'HOME=/tmp/x npm ci\nfind ~ -name x'
+_scan 2 shell 'echo HOME=$HOME; find ~ -name x'
+_scan 0 shell $'HOME=/tmp/x\nfind ~ -name x'
+_scan 0 php "\$ssh->exec('find / -name x');"
+_scan 2 javascript "[1].map(x=>exec('find / -name x'))"
+_scan 2 javascript "childProcess.exec('find / -name x')"
+_assert_exit "long whitespace after exec" 0 "$(_lj javascript "exec$(printf '%40000s' '')x")"
+_assert_stderr_contains "disk-scan message names the scan"        "$(_lj shell 'find / -name x')" 'whole-disk scan (find /)'
+_assert_stderr_contains "disk-scan message says what to use"      "$(_lj shell 'find / -name x')" 'scope it to a directory and pass timeout='
+
+echo "--- Python source search warns ---"
+_PYS="import glob,re
+for f in glob.glob('$FIX/src/*.ts'):
+    re.search('MyFunc', open(f).read())"
+_assert_warn   "python glob + regex over source"    "$(_lj python "$_PYS" "$FIX")" 'MyFunc'
+_assert_warn   "python Path(...).rglob() over source" "$(_lj python "from pathlib import Path; import re
+for f in Path('$FIX/src').rglob('*.ts'): re.search('MyFunc', f.read_text())" "$FIX")" 'MyFunc'
+_assert_warn   "python running a multi-line shell grep" "$(_lj python "import subprocess
+subprocess.run('''
+cd $FIX && grep -rn MyFunc src
+''', shell=True)" "$FIX")" 'MyFunc'
+_assert_warn   "python search after an unrelated path" "$(_lj python "log=open('/tmp/out.txt','w')
+$_PYS" "$FIX")" 'MyFunc'
+_assert_silent "python search over non-code files"  "$(_lj python "${_PYS/\*.ts/*.log}" "$FIX")"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

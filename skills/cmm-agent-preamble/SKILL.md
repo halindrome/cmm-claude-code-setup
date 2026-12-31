@@ -67,6 +67,11 @@ the session's project does not contain it. `list_projects`; if it is missing,
 index — an unindexed project fails with `project not found`; `results: 0` means the query
 matched nothing (often a regex without `regex=true`, or the wrong `project=`).
 
+**A file outside every indexed project** (an installed library, a module inside a container, a
+system file): ask the runtime that owns it — `perl -MFoo::Bar -e 'print $INC{"Foo/Bar.pm"}'`,
+`python3 -c 'import m; print(m.__file__)'`, `docker exec <container> …`. Never run `find /` or
+`find ~` on this machine, even from a script: without `timeout=` the scan outlives the call.
+
 Orient first: `get_architecture` → `search_graph` → `get_code_snippet`. Any symbol-existence
 claim MUST cite the definition site from `get_code_snippet` / `search_graph`, not a grep hit.
 Full `Read` only for: non-code files, files under ~50 lines, or files CMM excludes by design.

@@ -46,7 +46,8 @@ CHECKS = [
     (re.compile(r"\$\{!\w"), "${!var} (bash indirect expansion)",
      'use ${(P)var}, or wrap the payload in bash -c "..."'),
     (re.compile(r"\b(?:mapfile|readarray)\b"), "mapfile/readarray (bash builtin)",
-     'use arr=("${(@f)$(cmd)}"), or wrap in bash -c "..."'),
+     # Not "${(@f)...}": copied into the Bash tool, zsh flags trip Claude Code's rm safety prompt.
+     'use arr=(); while IFS= read -r x; do arr+=("$x"); done < <(cmd)'),
     (re.compile(r"\b(?:declare|local)\s+-n\b"), "declare -n / local -n (bash nameref)",
      'wrap in bash -c "..." — zsh has no nameref'),
     (re.compile(r"\$\{\w+(?:\^\^|,,)"), "${var^^} / ${var,,} (bash case conversion)",
