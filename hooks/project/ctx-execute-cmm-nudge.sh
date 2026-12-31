@@ -1,7 +1,7 @@
 #!/bin/bash
 # ctx-execute-cmm-nudge.sh — PreToolUse hook: hard-block source-code search laundered through ctx_execute in indexed CMM repos (plugin-form and MCP-server-form coverage).
 # BLOCKING: exits 2 when tool_input.code is an unambiguous grep/rg/ack/ag/ugrep/find-name against an indexed project path.
-# BLOCKING: also exits 2 on a whole-disk scan of this machine (find /, find ~, os.walk('/')) in any language, indexed repo or not. Scans inside ssh or a container pass.
+# BLOCKING: also exits 2 on a whole-disk scan of this machine (find /, find ~, os.walk('/')) run from shell, Python, JavaScript, Perl, Ruby or PHP, indexed repo or not. Scans inside ssh or a container pass.
 # WARNING: a Python payload that searches source, or a recursive search inside a compound or multi-line payload (cd X && grep -rn ...) exits 0 with an additionalContext advisory; anything else exits 0 silently.
 #
 # Install: cp hooks/project/ctx-execute-cmm-nudge.sh .claude/hooks/ && chmod +x .claude/hooks/ctx-execute-cmm-nudge.sh
@@ -102,14 +102,16 @@ if '# cmm-exempt' in code:
     emit(tool_name, 'exempt', '', '', cwd)
     sys.exit(0)
 
-# Whole-disk scan, in ANY language and inside strings (subprocess.run('find / ...')
+# Whole-disk scan, also inside strings (subprocess.run('find / ...')
 # is one quoted token to shlex). Checked before any project lookup: / is in no
 # project. Observed 2026-12-13: a subagent's find / -path ... ran 28 minutes for a
 # module that existed only in a container, and outlived the agent.
 # Only a scan that RUNS on this machine counts, so find the commands and calls
 # instead of matching text: a find that is an argument of ssh, docker or echo is
-# not a command here. shortcut: names built at run time are not followed.
-_ROOT = re.compile(r'(?:/|~/?|\x24HOME/?|\x24\{HOME\}/?|/Users/?)\Z')
+# not a command here. shortcut: names built at run time are not followed, and
+# languages other than shell and Python are matched by call shape; use a real parser
+# if either misses scans in practice.
+_ROOT = re.compile(r'(?:/|(?:~|\x24HOME|\x24\{HOME\}|/Users|/home|' + re.escape(os.path.expanduser('~').rstrip('/') or '/') + r')/?)\Z')
 _WRAP = set('sudo doas env time timeout gtimeout nohup nice ionice command exec builtin xargs if elif while until do then else { !'.split())
 _HEREDOC = re.compile(r'<<-?\s*[\x27\x22\x5c]?([A-Za-z_]\w*)[\x27\x22]?')
 
@@ -152,6 +154,10 @@ def _commands(s, i=0, close=''):
         if two == '\x24(' or (c == '\x60' and close != c):
             w, i = (w or '') + '?', subst(i)
             continue
+        if two == '\x24\x27':
+            m = re.compile(r'(?:\x5c.|[^\x27\x5c])*', re.S).match(s, i + 2)
+            w, i = (w or '') + m.group(0), m.end() + 1
+            continue
         if c not in ' \t\r\n;&|()<>\x60':
             w, i = (w or '') + c, i + 1
             continue
@@ -191,7 +197,7 @@ def _commands(s, i=0, close=''):
 def _argv_scan(w, docs=(), n=0):
     # The whole-disk scan one command runs, or ''.
     while w and (w[0] in _WRAP or re.match(r'\w+=|-|\d+[smhd]?\Z', w[0])):
-        w = w[1:]
+        w = w[2 if re.match(r'-[ug]\Z', w[0]) else 1:]
     if not w or n > 4:
         return ''
     verb, a = w[0].rsplit('/', 1)[-1], w[1:]
@@ -220,15 +226,29 @@ def _argv_scan(w, docs=(), n=0):
         return ''   # it runs a script file, not its stdin
     return next(filter(None, (_scan(t, lang, n + 1) for t in docs)), '')
 
-_PY_RUN = re.compile(r'(?:subprocess\.)?(?:run|call|Popen|check_\w+|getoutput|getstatusoutput)\Z|(?:os\.)?(?:system|popen)\Z')
+_PY_RUN = re.compile(r'(?:subprocess\.(?:run|call|Popen|check_\w+|getoutput|getstatusoutput)|os\.(?:system|popen))\Z')
 
 def _python_scan(text, n):
-    import ast
+    import ast, collections
     try:
         nodes = list(ast.walk(ast.parse(text)))
     except Exception:
         return ''
-    names = {t.id: s.value for s in nodes if isinstance(s, ast.Assign) for t in s.targets if isinstance(t, ast.Name)}
+    alias = {}
+    for s in nodes:
+        if isinstance(s, (ast.Import, ast.ImportFrom)):
+            mod = (getattr(s, 'module', '') or '') + '.' if isinstance(s, ast.ImportFrom) else ''
+            alias.update({x.asname or x.name: mod + x.name for x in s.names if mod or x.asname})
+    def func(c):
+        head, dot, rest = ast.unparse(c.func).partition('.')
+        return alias.get(head, head) + dot + rest
+    def arg(c):
+        return c.args[0] if c.args else next((k.value for k in c.keywords if k.arg in ('top', 'args')), None)
+    def stored(tree):
+        return [x.id for x in tree if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)]
+    # A name bound twice, or also a parameter, has no single value: leave it unknown.
+    bound = collections.Counter(stored(nodes) + [x.arg for x in nodes if isinstance(x, ast.arg)])
+    names = {t.id: s.value for s in nodes if isinstance(s, ast.Assign) for t in s.targets if isinstance(t, ast.Name) and bound[t.id] == 1}
     def look(e):
         return names.get(e.id, e) if isinstance(e, ast.Name) else e
     def val(e, d=0):
@@ -248,19 +268,24 @@ def _python_scan(text, n):
                 return val(e.args[0], d + 1)
         return '?'
     def runs(c):
-        return isinstance(c, ast.Call) and c.args and _PY_RUN.match(ast.unparse(c.func))
+        return isinstance(c, ast.Call) and arg(c) and _PY_RUN.match(func(c))
     # def sh(c): subprocess.run(c, shell=True) -- a call to sh() runs its argument.
     helpers = {f.name for f in nodes if isinstance(f, ast.FunctionDef) for c in ast.walk(f)
-               if runs(c) and isinstance(c.args[0], ast.Name) and c.args[0].id in [p.arg for p in f.args.args]}
+               if runs(c) and isinstance(arg(c), ast.Name) and arg(c).id in [p.arg for p in f.args.args]
+               and arg(c).id not in stored(ast.walk(f))}
+    # next(os.walk(x)) lists one directory.
+    once = {id(c.args[0]) for c in nodes if isinstance(c, ast.Call) and c.args and func(c) == 'next'}
     for c in nodes:
-        if not isinstance(c, ast.Call):
+        if not isinstance(c, ast.Call) or id(c) in once:
             continue
-        f, a = ast.unparse(c.func), look(c.args[0]) if c.args else None
+        f, a = func(c), look(arg(c))
         if f == 'os.walk' and a and _ROOT.match(val(a)):
             return 'os.walk ' + val(a)
+        if f in ('glob.glob', 'glob.iglob') and a and '**' in val(a) and any(k.arg == 'recursive' for k in c.keywords) and _ROOT.match(val(a).split('**')[0]):
+            return 'glob ' + val(a)
         if isinstance(c.func, ast.Attribute) and c.func.attr in ('rglob', 'glob') and a:
             base = val(c.func.value)
-            if _ROOT.match(base) and (c.func.attr == 'rglob' or '**' in val(a)):
+            if _ROOT.match(base) and (c.func.attr == 'rglob' or re.match(r'[*/]*\*\*', val(a))):
                 return c.func.attr + ' ' + base
         if runs(c) or (f in helpers and a):
             hit = _argv_scan([val(x) for x in a.elts], (), n + 1) if isinstance(a, (ast.List, ast.Tuple)) else _scan(val(a), 'shell', n + 1)
@@ -269,19 +294,31 @@ def _python_scan(text, n):
     return ''
 
 _STR = r'([\x27\x22\x60])((?:\x5c.|(?!\1)[^\x5c])*)\1'
-_RUN = re.compile(r'\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|shell_exec)\s*\(?\s*' + _STR + r'(?:\s*,\s*\[([^\]]*)\])?', re.S)
+# exec and spawn are also methods of remote connections, so with a dot only child_process counts.
+_RUN = re.compile(r'(?:(?:(?<![\w.\x24])(?<!->)|(?<=\bcp\.)|(?<=\bchildProcess\.)|(?<=child_process\.)|(?<=child_process[\x27\x22]\)\.))(?:exec|spawn)|\b(?:execSync|execFile|execFileSync|spawnSync|system|popen|shell_exec))\s*(?:\(\s*)?'
+                  + _STR + r'(?:\s*,\s*(\[[^\]]*|(?:[\x27\x22][^\x27\x22]*[\x27\x22][\s,]*)+))?', re.S)
 
 def _scan(text, lang, n=0):
-    if lang == 'shell':
-        return next(filter(None, (_argv_scan(w, docs, n) for w, docs in _commands(text)[0])), '')
+    if lang in ('shell', 'bash', 'sh', 'zsh'):
+        cmds = _commands(text)[0]
+        if any(x[:5] == 'HOME=' for w, _ in cmds if w[:1] == ['export'] or all(re.match(r'\w+=', x) for x in w) for x in w):   # a sandbox home
+            cmds = [([re.sub(r'(?:~|\x24HOME|\x24\{HOME\})', '?', x) for x in w], docs) for w, docs in cmds]
+        return next(filter(None, (_argv_scan(w, docs, n) for w, docs in cmds)), '')
     if lang == 'python':
         return _python_scan(text, n)
+    def comment(m):
+        return text[text.rfind('\n', 0, m.start()) + 1:m.start()].lstrip()[:2].startswith(('//', '/*', '*', '#'))
+    if lang in ('perl', 'ruby', 'php'):
+        for m in re.finditer(r'\x60[^\x60]*\x60|(?:\bqx|%x)\s*(?:\{[^}]*\}|\([^)]*\))', text):
+            hit = '' if comment(m) else _scan(re.sub(r'\A(?:qx|%x)?\s*.|.\Z', '', m.group(0)), 'shell', n + 1)
+            if hit:
+                return hit
     for m in _RUN.finditer(text):
-        if m.group(3) is not None:
-            hit = _argv_scan([m.group(2)] + [x[1] for x in re.findall(_STR, m.group(3), re.S)], (), n + 1)
-        else:
-            hit = _scan(m.group(2), 'shell', n + 1)
-        if hit:
+        rest = [x[1] for x in re.findall(_STR, m.group(3) or '', re.S)]
+        hit = _argv_scan([m.group(2)] + rest, (), n + 1) or _scan(m.group(2), 'shell', n + 1)
+        name = re.match(r'\w+', m.group(0)).group(0)
+        # A payload that defines its own exec() may send it anywhere.
+        if hit and not comment(m) and not re.search(r'\b(?:function|sub|def)\s+' + name + r'\b|\b' + name + r'\s*=[^=;\n]{0,80}(?:=>|function)', text):
             return hit
     return ''
 
@@ -307,12 +344,17 @@ if (ti.get('language') or '') == 'python':
     _rm = _RE.search(code)
     _exts = {x for g in _EXT.findall(code) for x in g if x}
     if _ENUM.search(code) and _rm and (_exts & _PY_EXTS):
+        _dirs = []
         for _p in _LIT.findall(code):
             _d = os.path.expanduser(re.split(r'[*?\[]', _p, 1)[0])
             _d = _d if os.path.isdir(_d) else os.path.dirname(_d)
             if _d and _d != '/' and os.path.isdir(_d):
-                emit(tool_name, 'python-search', _rm.group(2), _d, cwd)
-                sys.exit(0)
+                _dirs.append(_d)
+        if _dirs:
+            # Prefer the session's repo over an unrelated path such as a log file.
+            _d = next((d for d in _dirs if cwd and (d + '/').startswith(cwd.rstrip('/') + '/')), _dirs[0])
+            emit(tool_name, 'python-search', _rm.group(2), _d, cwd)
+            sys.exit(0)
 
 # Conservative parser: reject any ambiguity -> kind 'other' (fail open)
 # Reject: pipes, semicolons, &&, ||, heredocs, backticks, \$(...), multi-line, leading keyword

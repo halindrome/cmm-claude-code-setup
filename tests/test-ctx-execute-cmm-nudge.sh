@@ -414,6 +414,50 @@ _scan 2 shell $'python3 - <<\'E\'\nprint(1)\nE\nfind / -name x'
 _scan 2 shell $'python3 -c "def"; find / -name x'
 # A long unclosed string must not make the check hang.
 _assert_exit "unclosed string of backslashes" 0 "$(_lj javascript "exec('$(printf '\\a%.0s' {1..2000})")"
+# A helper is judged by what it runs, not by its name.
+_scan 0 python $'import subprocess\ndef run(c):\n    return subprocess.run(["ssh","h",c])\nrun("find / -name x")'
+_scan 0 python $'import subprocess\ndef run(c):\n    c = ["ssh","h",c]\n    return subprocess.run(c)\nrun("find / -name x")'
+_scan 2 python $'import subprocess\ndef run(c):\n    return subprocess.run(c, shell=True)\nrun("find / -name x")'
+_scan 0 javascript "const exec=c=>execFileSync('ssh',['h',c]); exec('find / -name x')"
+_scan 0 javascript "conn.exec('find / -name x', cb)"
+_scan 2 javascript "const {exec}=require('child_process'); exec('find / -name x')"
+_scan 2 javascript "require('child_process').exec('find / -name x')"
+_scan 0 javascript $'// execSync(\'find / -name x\')\nls()'
+_scan 0 perl $'# system(\'find / -name x\')\nprint 1'
+# The home directory written out in full.
+_scan 2 shell "find $HOME -name x"
+_scan 2 python "import os; list(os.walk('$HOME/'))"
+_scan 0 shell "find $HOME/Sources/app -name x"
+_scan 0 shell $'export HOME=$(mktemp -d)\nfind "$HOME" -type f'
+# Perl, Ruby and PHP command quotes.
+_scan 2 perl 'my $x = `find / -name x`;'
+_scan 2 perl 'my $x = qx(find / -name x);'
+_scan 2 perl "system('find','/','-name','x')"
+_scan 2 ruby 'puts `find / -name x`'
+_scan 0 perl 'my $x = `ssh h find / -name x`;'
+_scan 2 bash 'find / -name x'
+# Python import forms, and names with more than one meaning.
+_scan 2 python 'import subprocess as sp; sp.run("find / -name x", shell=True)'
+_scan 2 python 'from os import walk; list(walk("/"))'
+_scan 2 python 'import os; list(os.walk(top="/"))'
+_scan 2 python 'import glob; glob.glob("/**/x", recursive=True)'
+_scan 0 python $'import os\np = "/tmp/x"\ndef f():\n    p = "/"\nlist(os.walk(p))'
+_scan 0 python $'import os\nroot = "/"\ndef f(root):\n    return list(os.walk(root))\nf("src")'
+_scan 0 python 'import os; r, d, f = next(os.walk("/"))'
+_scan 2 shell 'sudo -u root find / -name x'
+_scan 2 shell $'IFS=$\'\\\'\' read a\nfind / -name x'
+_scan 0 shell 'find / -maxdepth 3 -name x'
+_scan 2 shell 'find / -maxdepth 4 -name x'
+_scan 0 python "from pathlib import Path; list(Path('$HOME').glob('.claude/**/*.md'))"
+_scan 2 python 'from pathlib import Path; list(Path("/").glob("*/**/x"))'
+_scan 0 python 'import glob; glob.glob("/**/x")'
+_scan 2 shell $'HOME=/tmp/x npm ci\nfind ~ -name x'
+_scan 2 shell 'echo HOME=$HOME; find ~ -name x'
+_scan 0 shell $'HOME=/tmp/x\nfind ~ -name x'
+_scan 0 php "\$ssh->exec('find / -name x');"
+_scan 2 javascript "[1].map(x=>exec('find / -name x'))"
+_scan 2 javascript "childProcess.exec('find / -name x')"
+_assert_exit "long whitespace after exec" 0 "$(_lj javascript "exec$(printf '%40000s' '')x")"
 _assert_stderr_contains "disk-scan message names the scan"        "$(_lj shell 'find / -name x')" 'whole-disk scan (find /)'
 _assert_stderr_contains "disk-scan message says what to use"      "$(_lj shell 'find / -name x')" 'scope it to a directory and pass timeout='
 
@@ -428,6 +472,8 @@ _assert_warn   "python running a multi-line shell grep" "$(_lj python "import su
 subprocess.run('''
 cd $FIX && grep -rn MyFunc src
 ''', shell=True)" "$FIX")" 'MyFunc'
+_assert_warn   "python search after an unrelated path" "$(_lj python "log=open('/tmp/out.txt','w')
+$_PYS" "$FIX")" 'MyFunc'
 _assert_silent "python search over non-code files"  "$(_lj python "${_PYS/\*.ts/*.log}" "$FIX")"
 
 echo ""
